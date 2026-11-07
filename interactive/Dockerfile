@@ -12,7 +12,7 @@
 # Debian base on purpose: a session can `apt-get install` or build any extra
 # tooling it needs at runtime (e.g. a newer/custom flashing tool from source).
 # The pre-installed set below just covers the common cases.
-FROM debian:trixie-slim
+FROM debian:13-slim
 
 # python3 + python3-websockets back the ssh ProxyCommand (lava-ws-proxy) that tunnels
 # the reverse-SSH dial-out over wss:// (443, via Caddy). Both are packaged in Debian —
