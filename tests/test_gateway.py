@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import os
 import shutil
 import sys
@@ -12,6 +13,7 @@ from typing import Any
 
 import asyncssh
 import pytest
+import responses
 import yaml
 
 from lava_mcp.config import Config
@@ -803,3 +805,50 @@ def test_mode1_dialout_over_websocket() -> None:
 
     assert connected
     assert session.status == "connected"
+
+
+def _close_session_server(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+    server = build_server(Config(url="https://lava.example", gateway_enabled=True))
+    gw = server._lava_gateway  # type: ignore[attr-defined]
+    monkeypatch.setattr(gw, "ensure_started", lambda: None)
+    session = gw.manager.create(kind="board")
+    session.job_id = 42
+    responses.get(
+        "https://lava.example/api/v0.3/system/whoami/", json={"user": "alice"}
+    )
+    return server, session
+
+
+def _call_close(server: Any, session_id: str) -> Any:
+    content = asyncio.run(
+        server.call_tool("close_board_session", {"session_id": session_id})
+    )
+    return json.loads(content[0].text)
+
+
+@responses.activate
+def test_close_board_session_keeps_session_when_cancel_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A failed cancel must not drop the session, or the job holds the board
+    # until its timeout with no way to retry the close.
+    server, session = _close_session_server(monkeypatch)
+    responses.get("https://lava.example/api/v0.3/jobs/42/cancel/", status=405)
+    out = _call_close(server, session.session_id)
+    assert out["closed"] is False
+    assert out["job_id"] == 42
+    assert server._lava_gateway.manager.get(session.session_id) is session
+
+
+@responses.activate
+def test_close_board_session_cancels_then_removes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, session = _close_session_server(monkeypatch)
+    responses.get(
+        "https://lava.example/api/v0.3/jobs/42/cancel/",
+        json={"message": "Job cancel signal sent."},
+    )
+    out = _call_close(server, session.session_id)
+    assert out["closed"] is True
+    assert server._lava_gateway.manager.get(session.session_id) is None
