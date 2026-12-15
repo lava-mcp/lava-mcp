@@ -833,7 +833,10 @@ def test_close_board_session_keeps_session_when_cancel_fails(
     # A failed cancel must not drop the session, or the job holds the board
     # until its timeout with no way to retry the close.
     server, session = _close_session_server(monkeypatch)
-    responses.get("https://lava.example/api/v0.3/jobs/42/cancel/", status=405)
+    for method in (responses.GET, responses.POST):
+        responses.add(
+            method, "https://lava.example/api/v0.3/jobs/42/cancel/", status=405
+        )
     out = _call_close(server, session.session_id)
     assert out["closed"] is False
     assert out["job_id"] == 42
@@ -845,10 +848,12 @@ def test_close_board_session_cancels_then_removes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     server, session = _close_session_server(monkeypatch)
-    responses.get(
-        "https://lava.example/api/v0.3/jobs/42/cancel/",
-        json={"message": "Job cancel signal sent."},
-    )
+    for method in (responses.GET, responses.POST):
+        responses.add(
+            method,
+            "https://lava.example/api/v0.3/jobs/42/cancel/",
+            json={"message": "Job cancel signal sent."},
+        )
     out = _call_close(server, session.session_id)
     assert out["closed"] is True
     assert server._lava_gateway.manager.get(session.session_id) is None
