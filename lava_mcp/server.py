@@ -1598,6 +1598,9 @@ def build_server(config: Config) -> MCPServer:
         the board a job ran on; health_check=true lists only health checks, false
         leaves them out.
 
+        Records leave out original_definition and multinode_definition to keep
+        pages small; use get_job_definition for a job's submitted YAML.
+
         metadata filters on the job's metadata dict (what submitters record about a
         build/source — see get_job): pass {key: value}, each becomes a LAVA
         `metadata__<key>` query. The key may be nested and/or carry a Django lookup with
