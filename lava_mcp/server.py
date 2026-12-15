@@ -1519,16 +1519,25 @@ def build_server(config: Config) -> FastMCP:
                 return {"closed": False, "reason": "unknown session"}
             _require_owner(session, user)
             await asyncio.to_thread(gateway.ensure_started)
+            # cancel first: if it fails the session must stay so the close can be
+            # retried, otherwise the job holds the board until its timeout
+            try:
+                cancel = client().cancel_job(session.job_id) if session.job_id else None
+            except LavaError as exc:
+                return {
+                    "closed": False,
+                    "job_id": session.job_id,
+                    "reason": f"cancelling the job failed, session kept: {exc}",
+                }
             gateway.manager.remove(session_id)
             session.revoke_human_keys()
             # a paired console session shares the same job; drop it too so it doesn't
-            # linger (the job cancel below tears its proxy down)
+            # linger (the job cancel above tears its proxy down)
             if session.console_session_id:
                 console = gateway.manager.remove(session.console_session_id)
                 if console is not None:
                     console.revoke_human_keys()
                     console.status = "closed"
-            cancel = client().cancel_job(session.job_id) if session.job_id else None
             session.status = "closed"
             return {
                 "closed": True,
