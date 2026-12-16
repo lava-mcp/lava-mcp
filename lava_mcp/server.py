@@ -1215,7 +1215,7 @@ def build_server(config: Config) -> FastMCP:
         cl = client()
         filters: dict[str, Any] = {"health": "Complete", "ordering": "-id"}
         if device_type:
-            filters["device_type"] = device_type
+            filters["requested_device_type"] = device_type
         page = cl.list_jobs(limit=limit, **filters)
         scored: list[dict[str, Any]] = []
         scanned = 0
