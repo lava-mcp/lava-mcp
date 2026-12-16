@@ -1320,6 +1320,11 @@ def build_server(config: Config) -> FastMCP:
             (LAVA_SOURCE_REPO/REF, when the deployment declares it). If neither is
             available, go ahead. This is not enforced, but a board's time is scarce and
             deploy parameters differ per method, so confirm rather than guess.
+
+            To run on one specific board, add a top-level `device: <hostname>`
+            (single-node jobs; the board must be of the job's `device_type`).
+            `worker: <hostname>` limits it to the boards on one worker. Don't use
+            `tags:` for this: tags pick boards by capability, not by name.
             """
             return client().submit_job(definition)
 
