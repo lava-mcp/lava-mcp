@@ -1687,7 +1687,9 @@ def build_server(config: Config) -> FastMCP:
 
             You do NOT need to find an example in any repo: this call returns, in
             ``add_to_job``, the exact ``services`` test action to paste in and the full
-            list of ``environment:`` values to set. Once the job boots and the proxy
+            list of ``environment:`` values to set. The environment carries the
+            session's gateway key, so submit the job with ``visibility: personal``.
+            Once the job boots and the proxy
             connects, call ``attach_console(session_id)``. Requires the device dict to
             allow Test Services (check_serial_console_support).
 
@@ -1742,6 +1744,13 @@ def build_server(config: Config) -> FastMCP:
                     "per-board and unknown until LAVA schedules the job, so the "
                     "server discovers the assigned board's endpoint and pushes it "
                     "to the proxy for you (see step 'then')."
+                ),
+                "step_2_visibility": "personal",
+                "step_2_visibility_note": (
+                    "Set top-level `visibility: personal` on the job. "
+                    "SESSION_PRIVATE_KEY_B64 is this session's gateway key, and "
+                    "anyone who can read the job definition could use it to "
+                    "take the session's tunnel before the proxy does."
                 ),
                 "step_3_console_ready_action": build_console_ready_action(),
                 "step_3_note": (
