@@ -71,6 +71,11 @@ dial is refused and it ends its own job after 3 refusals
 (`LAVA_GATEWAY_AUTH_DENIED_LIMIT`), freeing the board. Saved sessions older than a day
 are dropped on load.
 
+A session whose tunnel drops shows as `disconnected` until the container redials.
+`list_board_sessions` checks each of your sessions' LAVA jobs and drops the ones whose
+job has finished, so a job that ended without `close_*` (timeout, cancelled in LAVA)
+doesn't linger.
+
 ## Build tooling at runtime
 
 The container is **Debian** (running as root), so a session can `apt-get` or build

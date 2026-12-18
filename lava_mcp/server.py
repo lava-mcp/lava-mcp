@@ -1613,11 +1613,40 @@ def build_server(config: Config) -> FastMCP:
                 "console_session_closed": session.console_session_id,
             }
 
+        def _prune_finished_sessions(user: str) -> None:
+            """Drop the caller's sessions whose LAVA job has finished.
+
+            A job can end without close_* (timeout, cancelled in LAVA, crash), which
+            would otherwise leave its session listed, and saved, until the age limit.
+            Board and console sessions are checked alike; a job that can't be read
+            is left alone.
+            """
+            cl = client()
+            states: dict[int, Any] = {}
+            for s in gateway.manager.list():
+                if s.owner not in (None, user) or not s.job_id:
+                    continue
+                if s.job_id not in states:
+                    try:
+                        states[s.job_id] = (cl.get_job(s.job_id) or {}).get("state")
+                    except LavaError:
+                        states[s.job_id] = None
+                if states[s.job_id] in _TERMINAL_JOB_STATES:
+                    gateway.manager.remove(s.session_id)
+                    s.revoke_human_keys()
+                    s.status = "closed"
+                    logger.info(
+                        "gateway: dropped %s, its job %s has finished",
+                        s.session_id,
+                        s.job_id,
+                    )
+
         @mcp.tool()
         async def list_board_sessions() -> Any:
             """List the interactive board sessions you own."""
             user = require_user(config.http_allow_users)
             await asyncio.to_thread(gateway.ensure_started)
+            await asyncio.to_thread(_prune_finished_sessions, user)
             return [
                 s.public_view()
                 for s in gateway.manager.list()
