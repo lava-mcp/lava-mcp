@@ -565,3 +565,22 @@ def test_list_jobs_filters_submitter_by_username() -> None:
     params = responses.calls[0].request.params
     assert params["submitter__username"] == "alice"
     assert "submitter" not in params
+
+
+@responses.activate
+def test_find_boot_template_filters_on_requested_device_type() -> None:
+    # TestJob has no device_type field, and LAVA ignores undeclared filters,
+    # so the device type must go in requested_device_type.
+    responses.get(
+        "https://x/api/v0.3/jobs/", json={"count": 0, "next": None, "results": []}
+    )
+    server = build_server(Config(url="https://x"))
+    asyncio.run(
+        server.call_tool(
+            "find_boot_template",
+            {"artifact_url": "https://h/img.gz", "device_type": "qemu"},
+        )
+    )
+    params = responses.calls[0].request.params
+    assert params["requested_device_type"] == "qemu"
+    assert "device_type" not in params
