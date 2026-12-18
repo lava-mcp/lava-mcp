@@ -647,6 +647,32 @@ def _unproxyable_console_note(res: dict) -> str:
     )
 
 
+def _find_session_job(client: LavaClient, session_id: str) -> int | None:
+    """The live LAVA job carrying ``session_id``, or None.
+
+    A standalone console session only learns its job when the caller passes job_id;
+    without it the proxy is never told which ser2net port to relay. The session id is
+    in the job's environment, so look the job up by it instead.
+    """
+    try:
+        page = client.list_jobs(
+            limit=2,
+            definition__contains=f"SESSION_ID: {session_id}",
+            state__in="Submitted,Scheduling,Scheduled,Running",
+        )
+    except LavaError:
+        return None
+    jobs = page.get("results") or []
+    return jobs[0].get("id") if len(jobs) == 1 else None
+
+
+_CONSOLE_NOT_WIRED = (
+    "the console proxy has not been told which ser2net port to relay yet, so it will "
+    "carry no bytes: pass job_id (the LAVA job running the proxy) to attach_console or "
+    "check_console_ready, once the job has been scheduled"
+)
+
+
 def _adopt_console_job(gateway: Any, session: Any, job_id: int | str) -> None:
     """Point a console session at ``job_id``. A different job (e.g. the session's job
     resubmitted onto another board) may sit on another board, so the cached ser2net
@@ -1989,11 +2015,12 @@ def build_server(config: Config) -> FastMCP:
             # ensure the proxy knows which ser2net endpoint to relay (idempotent); for a
             # board-session console this was wired at open time, so console_target is
             # already set and this just re-pushes it.
+            cl = client()
+            if job_id is None and session.job_id is None:
+                job_id = await asyncio.to_thread(_find_session_job, cl, session_id)
             if job_id is not None:
                 _adopt_console_job(gateway, session, job_id)
-            res = await _ensure_console_target(
-                client(), gateway, session, session.job_id
-            )
+            res = await _ensure_console_target(cl, gateway, session, session.job_id)
             if res.get("status") == "unsupported":
                 return {
                     "session_id": session_id,
@@ -2051,6 +2078,12 @@ def build_server(config: Config) -> FastMCP:
                     f"console:\nsocat -,raw,echo=0,escape=0x1d 'EXEC:{ssh},pty'"
                 ),
                 "ws_proxy": ws_proxy_hint(info["gateway_ws_url"]),
+                "console_wired": res.get("status") == "ok",
+                **(
+                    {}
+                    if res.get("status") == "ok"
+                    else {"console_note": _CONSOLE_NOT_WIRED}
+                ),
             }
 
         @mcp.tool()
