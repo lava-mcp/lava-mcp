@@ -1144,3 +1144,122 @@ def test_attach_console_says_when_the_console_is_not_wired(
     assert pushed == [] and session.job_id is None
     assert out["console_wired"] is False
     assert "pass job_id" in out["console_note"]
+
+
+@responses.activate
+def test_attach_console_not_wired_until_the_proxy_dials_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, (session, _) = _console_attach_server(monkeypatch)
+    gw = server._lava_gateway  # type: ignore[attr-defined]
+    monkeypatch.setattr(gw, "set_console_target", lambda sid, h, p: False)
+    session.job_id, session.console_target = 77, ("ser2net", "7002")
+    content = asyncio.run(
+        server.call_tool("attach_console", {"session_id": session.session_id})
+    )
+    out = json.loads(content[0].text)
+    assert out["console_wired"] is False
+    assert "not dialled in" in out["console_note"]
+
+
+@responses.activate
+def test_check_console_ready_wires_before_the_log_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Right after submit the job has no log yet; the call must still wire the proxy.
+    server, (session, pushed) = _console_attach_server(monkeypatch)
+    api = "https://lava.example/api/v0.3"
+    responses.get(f"{api}/jobs/77/logs/", status=404)
+    responses.get(f"{api}/jobs/77/", json={"id": 77, "actual_device": "hawi-05"})
+    responses.get(
+        f"{api}/devices/hawi-05/dictionary/",
+        body="commands:\n  connections:\n    uart0:\n"
+        "      connect: telnet ser2net 7002\n      tags: [primary]\n",
+    )
+    content = asyncio.run(
+        server.call_tool(
+            "check_console_ready", {"job_id": 77, "session_id": session.session_id}
+        )
+    )
+    out = json.loads(content[0].text)
+    assert out["ready"] is False
+    assert pushed == [("ser2net", "7002")]
+    assert out["console_note"] == "console proxy wired to ser2net:7002"
+    assert session.console_writable is False
+
+
+@responses.activate
+def test_check_console_ready_marks_the_console_writable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A proxy wired after the board echoed the sentinel never sees it, so the server
+    # passes on what the job log shows.
+    server, (session, pushed) = _console_attach_server(monkeypatch)
+    session.job_id, session.console_target = 77, ("ser2net", "7002")
+    api = "https://lava.example/api/v0.3"
+    responses.get(
+        f"{api}/jobs/77/logs/",
+        body='- {"lvl": "target", "msg": "LAVA_MCP_CONSOLE_WRITABLE"}\n',
+    )
+    responses.get(f"{api}/jobs/77/", json={"id": 77, "state": "Running"})
+    content = asyncio.run(
+        server.call_tool(
+            "check_console_ready", {"job_id": 77, "session_id": session.session_id}
+        )
+    )
+    assert json.loads(content[0].text)["ready"] is True
+    assert session.console_writable is True and pushed == [("ser2net", "7002")]
+
+
+def test_console_target_push_carries_the_writable_flag() -> None:
+    async def run() -> list[bytes]:
+        got: list[bytes] = []
+
+        async def handle(reader: Any, writer: Any) -> None:
+            line = await reader.readline()
+            got.append(line)
+            if b"7002" in line:  # a proxy that took the line acks it
+                writer.write(b"LAVA-MCP-OK\n")
+                await writer.drain()
+            writer.close()
+
+        srv = await asyncio.start_server(handle, "127.0.0.1", 0)
+        gw = Gateway(Config(url="https://lava.example.com"))
+        session = gw.manager.create(kind="console")
+        session.reverse_port = srv.sockets[0].getsockname()[1]
+        assert await gw._set_console_target(session, "ser2net", "7002")
+        session.console_writable = True
+        assert await gw._set_console_target(session, "ser2net", "7002")
+        # the tunnel accepted it but nobody acked: not delivered
+        assert not await gw._set_console_target(session, "ser2net", "7003")
+        srv.close()
+        return got
+
+    got = asyncio.run(run())
+    prefix = b"\x00LAVA-MCP-SETPORT "
+    assert got[:2] == [
+        prefix + b"ser2net 7002\n",
+        prefix + b"ser2net 7002 writable\n",
+    ]
+
+
+@responses.activate
+def test_open_console_session_pins_the_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = build_server(
+        Config(
+            url="https://lava.example",
+            gateway_enabled=True,
+            gateway_ws_url="wss://gw.example.com/gateway-ssh",
+            interactive_ref="abc123",
+            interactive_tag="sha-abc123",
+        )
+    )
+    monkeypatch.setattr(server._lava_gateway, "ensure_started", lambda: None)
+    responses.get(
+        "https://lava.example/api/v0.3/system/whoami/", json={"user": "alice"}
+    )
+    content = asyncio.run(server.call_tool("open_console_session", {}))
+    out = json.loads(content[0].text)
+    assert out["job_environment"]["SER2NET_PROXY_TAG"] == "sha-abc123"
+    action = yaml.safe_load(out["add_to_job"]["step_1_services_action"])
+    assert action[0]["test"]["services"][0]["revision"] == "abc123"

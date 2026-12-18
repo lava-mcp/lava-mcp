@@ -29,6 +29,7 @@ environment into the compose .env):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import sys
 
@@ -44,7 +45,8 @@ INPUT_CHAR_DELAY = float(os.environ.get("CONSOLE_INPUT_CHAR_DELAY", "0.05"))
 
 # Control line the gateway pushes over a watcher connection to set the endpoint at
 # runtime (must match lava_mcp.gateway.CONSOLE_SETPORT_PREFIX). Followed by
-# "<host> <port>\n".
+# "<host> <port>[ writable]\n"; "writable" means the job's logs already show the
+# sentinel, which this relay misses if it was wired after the board echoed it.
 SETPORT_PREFIX = b"\x00LAVA-MCP-SETPORT "
 
 # When the sentinel is empty there is no boot to gate on (e.g. a board session, where
@@ -96,6 +98,9 @@ async def console_reader() -> None:
                 sys.stdout.flush()
                 # fan out to connected watchers
                 for w in list(watchers):
+                    if w.is_closing():
+                        watchers.discard(w)
+                        continue
                     try:
                         w.write(data)
                     except Exception:
@@ -146,6 +151,12 @@ async def handle_watcher(
         rest = (await reader.readline()).decode(errors="replace").split()
         if len(rest) >= 2:
             set_endpoint(rest[0], rest[1])
+            if "writable" in rest[2:] and not console["writable"]:
+                console["writable"] = True
+                log("console-ready confirmed by lava-mcp — user writes ENABLED")
+            with contextlib.suppress(Exception):
+                writer.write(b"LAVA-MCP-OK\n")  # lets the gateway tell it arrived
+                await writer.drain()
         else:
             log(f"malformed SETPORT control line: {rest!r}")
         writer.close()
@@ -163,6 +174,10 @@ async def handle_watcher(
             if not data:
                 break
             await _to_board(data)
+        # EOF on input is a half-close (e.g. ssh -W with stdin from /dev/null): keep
+        # relaying the console until the watcher actually goes away
+        while not writer.is_closing():
+            await asyncio.sleep(1)
     except Exception:
         pass
     finally:

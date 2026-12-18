@@ -51,8 +51,12 @@ Flow:
    LAVA drives the boot, and dials **out** (`ssh -R`) to the gateway. When your
    console-ready test echoes the sentinel (`LAVA_MCP_CONSOLE_WRITABLE`), the proxy
    enables writes.
-4. Poll `check_console_ready(job_id)` until `ready: true` (instead of reading logs), then
-   call `attach_console(session_id)`. It offers **two ways** to attach (the reply explains
+4. Poll `check_console_ready(job_id, session_id=...)` from just after submit until
+   `ready: true` (instead of reading logs). Each call also tells the proxy which board's
+   console to relay; one that only does so after the board has booted misses the boot
+   log and the sentinel, so the server passes the sentinel on from the job log. Then
+   call `attach_console(session_id)`; `console_wired: false` means the proxy has not
+   been reached yet, so the console would carry nothing. It offers **two ways** to attach (the reply explains
    both): (A) a one-step `connect_script` — `python3 <file>` opens the console, wrap with
    `socat` for a raw PTY; or (B) a websocat-style path — `ssh_W_command` + `private_key`
    using the `lava-ws-proxy` `ProxyCommand` (a drop-in for `websocat`, fetched from the
