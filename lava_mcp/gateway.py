@@ -47,6 +47,8 @@ _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 # board container reports it at runtime and the gateway relays it here. Prefixed with a
 # NUL + magic so the proxy can tell it apart from console watcher input.
 CONSOLE_SETPORT_PREFIX = b"\x00LAVA-MCP-SETPORT "
+# the proxy's reply once it has taken a SETPORT line
+CONSOLE_SETPORT_ACK = b"LAVA-MCP-OK"
 
 
 class GatewayError(RuntimeError):
@@ -160,6 +162,9 @@ class BoardSession:
     # (host, port) of the ser2net endpoint this console session should relay, discovered
     # from the board container at runtime and pushed to the proxy via set_console_target
     console_target: tuple[str, str] | None = None
+    # the job's logs show the console-ready sentinel; pushed with the target so a proxy
+    # wired after the board echoed it (and so never saw it) still unlocks writes
+    console_writable: bool = False
     status: str = "pending"  # pending -> connected <-> disconnected -> closed
     created: float = field(default_factory=time.time)
     # short-lived public keys authorised for human access, mapped to expiry (epoch s)
@@ -199,6 +204,7 @@ class BoardSession:
             "owner": self.owner,
             "console_session_id": self.console_session_id,
             "console_target": list(self.console_target) if self.console_target else None,
+            "console_writable": self.console_writable,
             "created": self.created,
             "human_keys": self.human_keys,
         }
@@ -220,6 +226,7 @@ class BoardSession:
             owner=data.get("owner"),
             console_session_id=data.get("console_session_id"),
             console_target=(str(target[0]), str(target[1])) if target else None,
+            console_writable=bool(data.get("console_writable", False)),
             created=float(data.get("created", time.time())),
             human_keys={str(k): float(v) for k, v in data.get("human_keys", {}).items()},
         )
@@ -687,13 +694,21 @@ class Gateway:
     async def _set_console_target(
         self, session: BoardSession, host: str, port: str
     ) -> bool:
-        line = CONSOLE_SETPORT_PREFIX + f"{host} {port}\n".encode()
+        # older proxies read only the first two fields, so the flag is safe to append
+        flag = " writable" if session.console_writable else ""
+        line = CONSOLE_SETPORT_PREFIX + f"{host} {port}{flag}\n".encode()
         try:
             reader, writer = await asyncio.open_connection(
                 "127.0.0.1", session.reverse_port
             )
             writer.write(line)
             await writer.drain()
+            # the local accept succeeds even when nothing listens at the far end of
+            # the tunnel, so only the proxy's ack shows the line arrived
+            try:
+                ack = await asyncio.wait_for(reader.readline(), timeout=5)
+            except asyncio.TimeoutError:
+                ack = b""
             writer.close()
             with contextlib.suppress(Exception):
                 await writer.wait_closed()
@@ -702,6 +717,15 @@ class Gateway:
                 "gateway: could not push console target to %s: %s",
                 session.session_id,
                 exc,
+            )
+            return False
+        if ack.strip() != CONSOLE_SETPORT_ACK:
+            logger.warning(
+                "gateway: console proxy for %s did not acknowledge target %s:%s "
+                "(not running, or too old to ack)",
+                session.session_id,
+                host,
+                port,
             )
             return False
         logger.info(

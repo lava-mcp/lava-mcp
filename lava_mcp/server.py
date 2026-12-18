@@ -340,7 +340,7 @@ def build_console_ssh_command(
 
 
 def build_console_services_action(
-    interactive_repo: str, timeout_minutes: int = 70
+    interactive_repo: str, timeout_minutes: int = 70, revision: str = ""
 ) -> str:
     """The LAVA ``services`` test action that runs the ser2net-proxy console bridge.
 
@@ -358,6 +358,7 @@ def build_console_services_action(
         "      from: git\n"
         f"      repository: {interactive_repo}\n"
         "      path: interactive/ser2net-proxy/docker-compose.yml\n"
+        + (f"      revision: {revision}\n" if revision else "")
     )
 
 
@@ -673,6 +674,13 @@ _CONSOLE_NOT_WIRED = (
 )
 
 
+_CONSOLE_PROXY_NOT_CONNECTED = (
+    "the board's console is known, but the console proxy in the job has not dialled "
+    "in to the gateway yet, so it could not be told; call attach_console or "
+    "check_console_ready again once the job is running"
+)
+
+
 def _adopt_console_job(gateway: Any, session: Any, job_id: int | str) -> None:
     """Point a console session at ``job_id``. A different job (e.g. the session's job
     resubmitted onto another board) may sit on another board, so the cached ser2net
@@ -694,14 +702,14 @@ async def _ensure_console_target(
     _discover_console_target (or an "ok" dict for an already-known target)."""
     if session.console_target is not None:
         host, port = session.console_target
-        await asyncio.to_thread(
+        pushed = await asyncio.to_thread(
             gateway.set_console_target, session.session_id, host, port
         )
-        return {"status": "ok", "host": host, "port": port}
+        return {"status": "ok", "host": host, "port": port, "pushed": pushed}
     res = await asyncio.to_thread(_discover_console_target, client, job_id)
     if res.get("status") == "ok":
         session.console_target = (res["host"], res["port"])
-        await asyncio.to_thread(
+        res["pushed"] = await asyncio.to_thread(
             gateway.set_console_target, session.session_id, res["host"], res["port"]
         )
     return res
@@ -1855,13 +1863,17 @@ def build_server(config: Config) -> FastMCP:
                 "REVERSE_PORT": str(session.reverse_port),
                 "SESSION_PRIVATE_KEY_B64": key_b64,
             }
+            # pin the proxy image to this server's build, as board sessions do
+            proxy_tag = config.interactive_tag or config.interactive_ref
+            if proxy_tag:
+                job_environment["SER2NET_PROXY_TAG"] = proxy_tag
             add_to_job: dict[str, Any] = {
                 "note": (
                     "Everything to add to your deploy+boot LAVA job — no repo "
                     "lookup or example needed. Two actions + the environment."
                 ),
                 "step_1_services_action": build_console_services_action(
-                    config.interactive_repo
+                    config.interactive_repo, revision=config.interactive_ref
                 ),
                 "step_1_note": (
                     "Add this as the FIRST action (before deploy/boot) so the proxy "
@@ -1949,7 +1961,10 @@ def build_server(config: Config) -> FastMCP:
             console is not a proxyable ser2net telnet, the reply includes a
             console_note explaining the console is unavailable.
             """
-            logs = client().get_job_logs(job_id)
+            try:
+                logs = client().get_job_logs(job_id)
+            except LavaError:
+                logs = ""  # no log yet right after submit; still wire the proxy below
             ready = console_ready_in_logs(logs, sentinel)
             job = client().get_job(job_id)
             state = job.get("state") if isinstance(job, dict) else None
@@ -1972,15 +1987,24 @@ def build_server(config: Config) -> FastMCP:
                 if session is not None and session.kind == "console":
                     await asyncio.to_thread(gateway.ensure_started)
                     _adopt_console_job(gateway, session, job_id)
+                    if ready and not session.console_writable:
+                        session.console_writable = True
+                        gateway.manager.save(session)
                     res = await _ensure_console_target(
                         client(), gateway, session, job_id
                     )
                     if res.get("status") == "unsupported":
                         result["console_note"] = _unproxyable_console_note(res)
                         result["console_proxyable"] = False
-                    elif res.get("status") == "ok":
+                    elif res.get("status") == "ok" and res.get("pushed"):
                         result["console_note"] = (
                             f"console proxy wired to {res['host']}:{res['port']}"
+                        )
+                        result["console_proxyable"] = True
+                    elif res.get("status") == "ok":
+                        result["console_note"] = (
+                            f"console is {res['host']}:{res['port']}, but the proxy has "
+                            "not dialled in yet; poll again to wire it"
                         )
                         result["console_proxyable"] = True
             return result
@@ -2027,6 +2051,7 @@ def build_server(config: Config) -> FastMCP:
                     "console_available": False,
                     "console_note": _unproxyable_console_note(res),
                 }
+            wired = res.get("status") == "ok" and bool(res.get("pushed"))
             info = gateway.attach_human(session_id)
             key_file = f"lava-console-{session_id}.key"
             ssh = build_console_ssh_command(
@@ -2078,11 +2103,15 @@ def build_server(config: Config) -> FastMCP:
                     f"console:\nsocat -,raw,echo=0,escape=0x1d 'EXEC:{ssh},pty'"
                 ),
                 "ws_proxy": ws_proxy_hint(info["gateway_ws_url"]),
-                "console_wired": res.get("status") == "ok",
+                "console_wired": wired,
                 **(
                     {}
-                    if res.get("status") == "ok"
-                    else {"console_note": _CONSOLE_NOT_WIRED}
+                    if wired
+                    else {
+                        "console_note": _CONSOLE_NOT_WIRED
+                        if res.get("status") != "ok"
+                        else _CONSOLE_PROXY_NOT_CONNECTED
+                    }
                 ),
             }
 
