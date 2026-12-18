@@ -507,6 +507,47 @@ def _require_remote_access_device(
         )
 
 
+# LAVA schedules onto a board only in these health states.
+_SCHEDULABLE_HEALTH = ("Good", "Unknown")
+
+
+def _require_session_device(
+    client: LavaClient, device_type: str, hostname: str, tag: str
+) -> None:
+    """Ensure ``hostname`` can host an interactive session of ``device_type``.
+
+    The board must exist, be of ``device_type``, be in a health state LAVA
+    schedules onto, and carry the remote-access tag. Otherwise the job would be
+    refused or queue forever.
+    """
+    try:
+        dev = client.get_device(hostname)
+    except LavaError as exc:
+        if exc.status == 404:
+            raise ValueError(f"No device {hostname!r} on this LAVA instance.") from exc
+        raise
+    dev_type = dev.get("device_type")
+    if dev_type != device_type:
+        raise ValueError(
+            f"Device {hostname!r} is a {dev_type!r}, not a {device_type!r}. "
+            f"Pass device_type={dev_type!r}."
+        )
+    health = dev.get("health")
+    if health not in _SCHEDULABLE_HEALTH:
+        raise PermissionError(
+            f"Device {hostname!r} has health {health!r}, so LAVA will not schedule "
+            "a session on it. Ask a lab admin, or choose another board."
+        )
+    if not tag:
+        return
+    result = client.list_devices(hostname=hostname, limit=1, **{"tags__name": tag})
+    if not result.get("count"):
+        raise PermissionError(
+            f"Remote access is not enabled for device {hostname!r}: it does not "
+            f"carry the {tag!r} tag. Ask a lab admin to tag it for remote access."
+        )
+
+
 def _require_test_services_device(client: LavaClient, hostname: str) -> None:
     """Ensure ``hostname`` opts into LAVA Test Services, needed for the serial console.
 
@@ -1346,6 +1387,7 @@ def build_server(config: Config) -> FastMCP:
             console: bool = False,
             downloads: list[dict] | None = None,
             private: bool = True,
+            device: str | None = None,
         ) -> Any:
             """Open a shell in a container running *next to* the board (not on it).
 
@@ -1385,19 +1427,32 @@ def build_server(config: Config) -> FastMCP:
             could read in a public job, so keeping it personal is STRONGLY recommended.
             It is not forced: pass private=False only if you deliberately want the job at
             the instance's default visibility and accept that the key is then exposed.
+
+            Pass `device` (a board hostname of `device_type`) to open the session on
+            that one board instead of any free board of the type. It must be in Good
+            or Unknown health and tagged for remote access; the job then waits for
+            that board only.
             """
             user = require_user(config.http_allow_users)
             if not config.gateway_ws_url:
                 return {"error": _WS_NOT_CONFIGURED}
-            _require_remote_access_device(
-                client(), device_type, config.remote_access_tag
-            )
+            if device:
+                _require_session_device(
+                    client(), device_type, device, config.remote_access_tag
+                )
+            else:
+                _require_remote_access_device(
+                    client(), device_type, config.remote_access_tag
+                )
             await asyncio.to_thread(gateway.ensure_started)
             console_session = None
             if console:
-                _require_test_services_device_type(
-                    client(), device_type, config.remote_access_tag
-                )
+                if device:
+                    _require_test_services_device(client(), device)
+                else:
+                    _require_test_services_device_type(
+                        client(), device_type, config.remote_access_tag
+                    )
                 console_session = gateway.manager.create(
                     device_type=device_type, kind="console", owner=user
                 )
@@ -1416,6 +1471,7 @@ def build_server(config: Config) -> FastMCP:
                 console_session=console_session,
                 downloads=downloads,
                 private=private,
+                device=device,
             )
             result = client().submit_job(job_yaml)
             job_ids = result.get("job_ids") if isinstance(result, dict) else None
