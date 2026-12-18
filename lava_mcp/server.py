@@ -647,6 +647,18 @@ def _unproxyable_console_note(res: dict) -> str:
     )
 
 
+def _adopt_console_job(gateway: Any, session: Any, job_id: int | str) -> None:
+    """Point a console session at ``job_id``. A different job (e.g. the session's job
+    resubmitted onto another board) may sit on another board, so the cached ser2net
+    target is dropped and re-discovered from that job."""
+    if session.job_id is not None and str(session.job_id) == str(job_id):
+        return
+    if session.job_id is not None:
+        session.console_target = None
+    session.job_id = job_id
+    gateway.manager.save(session)
+
+
 async def _ensure_console_target(
     client: LavaClient, gateway: Any, session: Any, job_id: int | str | None
 ) -> dict:
@@ -1933,9 +1945,7 @@ def build_server(config: Config) -> FastMCP:
                 session = gateway.manager.get(session_id)
                 if session is not None and session.kind == "console":
                     await asyncio.to_thread(gateway.ensure_started)
-                    if session.job_id is None:
-                        session.job_id = job_id
-                        gateway.manager.save(session)
+                    _adopt_console_job(gateway, session, job_id)
                     res = await _ensure_console_target(
                         client(), gateway, session, job_id
                     )
@@ -1979,9 +1989,8 @@ def build_server(config: Config) -> FastMCP:
             # ensure the proxy knows which ser2net endpoint to relay (idempotent); for a
             # board-session console this was wired at open time, so console_target is
             # already set and this just re-pushes it.
-            if session.job_id is None and job_id is not None:
-                session.job_id = job_id
-                gateway.manager.save(session)
+            if job_id is not None:
+                _adopt_console_job(gateway, session, job_id)
             res = await _ensure_console_target(
                 client(), gateway, session, session.job_id
             )

@@ -584,3 +584,21 @@ def test_find_boot_template_filters_on_requested_device_type() -> None:
     params = responses.calls[0].request.params
     assert params["requested_device_type"] == "qemu"
     assert "device_type" not in params
+
+
+def test_console_session_follows_a_different_job() -> None:
+    # A console session pointed at another job (its job resubmitted onto another
+    # board) must re-discover that board's ser2net port, not reuse the old one.
+    from lava_mcp.gateway import SessionManager
+    from lava_mcp.server import _adopt_console_job
+
+    class _Gw:
+        manager = SessionManager()
+
+    session = _Gw.manager.create(kind="console")
+    session.job_id, session.console_target = 729754, ("ser2net", "7202")
+    _adopt_console_job(_Gw, session, 729754)
+    assert session.console_target == ("ser2net", "7202")
+    _adopt_console_job(_Gw, session, 729755)
+    assert session.job_id == 729755
+    assert session.console_target is None
