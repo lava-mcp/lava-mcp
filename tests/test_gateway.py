@@ -199,7 +199,12 @@ def test_from_env_pins_interactive_assets_to_server_version(monkeypatch) -> None
     import lava_mcp.config as config_mod
 
     monkeypatch.setattr(config_mod, "server_version", lambda: "0.9")
-    for var in ("LAVA_MCP_INTERACTIVE_REF", "LAVA_MCP_INTERACTIVE_IMAGE"):
+    for var in (
+        "LAVA_MCP_INTERACTIVE_REF",
+        "LAVA_MCP_INTERACTIVE_IMAGE",
+        "LAVA_MCP_INTERACTIVE_TAG",
+        "LAVA_MCP_BUILD_COMMIT",
+    ):
         monkeypatch.delenv(var, raising=False)
     cfg = Config.from_env()
     assert cfg.interactive_ref == "0.9"
@@ -209,11 +214,53 @@ def test_from_env_pins_interactive_assets_to_server_version(monkeypatch) -> None
     assert Config.from_env().interactive_ref == "edge"
 
 
+def test_from_env_pins_interactive_assets_to_build_commit(monkeypatch) -> None:
+    # A master build pins its jobs to its own commit, not the unchanging package version.
+    import lava_mcp.config as config_mod
+
+    monkeypatch.setattr(config_mod, "server_version", lambda: "1.0a1")
+    for var in (
+        "LAVA_MCP_INTERACTIVE_REF",
+        "LAVA_MCP_INTERACTIVE_IMAGE",
+        "LAVA_MCP_INTERACTIVE_TAG",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LAVA_MCP_BUILD_COMMIT", "abc123")
+    cfg = Config.from_env()
+    assert cfg.interactive_ref == "abc123"
+    assert cfg.interactive_tag == "sha-abc123"
+    assert cfg.interactive_image == "ghcr.io/lava-mcp/lava-mcp/interactive:sha-abc123"
+    cfg.gateway_ws_url = "wss://gw.example.com/gateway-ssh"
+    mgr = SessionManager()
+    job = yaml.safe_load(
+        build_interactive_job(
+            cfg,
+            mgr.create(device_type="qcs6490"),
+            device_type="qcs6490",
+            console_session=mgr.create(device_type="qcs6490", kind="console"),
+        )
+    )
+    assert job["environment"]["SER2NET_PROXY_TAG"] == "sha-abc123"
+    board = next(a["test"] for a in job["actions"] if a["test"].get("namespace") == "board")
+    assert board["definitions"][0]["revision"] == "abc123"
+    assert board["docker"]["image"].endswith(":sha-abc123")
+    # an explicit empty ref unpins everything, as before
+    monkeypatch.setenv("LAVA_MCP_INTERACTIVE_REF", "")
+    cfg = Config.from_env()
+    assert (cfg.interactive_ref, cfg.interactive_tag) == ("", "")
+    assert cfg.interactive_image.endswith("/interactive:latest")
+
+
 def test_from_env_unpinned_when_version_unknown(monkeypatch) -> None:
     import lava_mcp.config as config_mod
 
     monkeypatch.setattr(config_mod, "server_version", lambda: "")
-    for var in ("LAVA_MCP_INTERACTIVE_REF", "LAVA_MCP_INTERACTIVE_IMAGE"):
+    for var in (
+        "LAVA_MCP_INTERACTIVE_REF",
+        "LAVA_MCP_INTERACTIVE_IMAGE",
+        "LAVA_MCP_INTERACTIVE_TAG",
+        "LAVA_MCP_BUILD_COMMIT",
+    ):
         monkeypatch.delenv(var, raising=False)
     cfg = Config.from_env()
     assert cfg.interactive_ref == ""  # unpinned (dev checkout)

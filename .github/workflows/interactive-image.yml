@@ -5,11 +5,10 @@ name: interactive image
 # the device-attached SSH-tunnel session; see interactive/Dockerfile.
 
 on:
+  # Every master push publishes sha-<commit>, so a server built from any commit finds
+  # the matching image to pin its jobs to (see LAVA_MCP_BUILD_COMMIT).
   push:
     branches: [master]
-    paths:
-      - interactive/**
-      - .github/workflows/interactive-image.yml
   pull_request:
     paths:
       - interactive/**

@@ -5,11 +5,10 @@ name: ser2net-proxy image
 # the ser2net console relay + dial-out; see interactive/ser2net-proxy/Dockerfile.
 
 on:
+  # Every master push publishes sha-<commit>, so a server built from any commit finds
+  # the matching image to pin its jobs to (see LAVA_MCP_BUILD_COMMIT).
   push:
     branches: [master]
-    paths:
-      - interactive/ser2net-proxy/**
-      - .github/workflows/ser2net-proxy-image.yml
   pull_request:
     paths:
       - interactive/ser2net-proxy/**

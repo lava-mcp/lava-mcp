@@ -165,8 +165,9 @@ def build_interactive_job(
         }
         # Pin the proxy image to the deployment's version too: LAVA appends this to the
         # service compose's .env, where `${SER2NET_PROXY_TAG}` selects the image tag.
-        if config.interactive_ref:
-            job["environment"]["SER2NET_PROXY_TAG"] = config.interactive_ref
+        proxy_tag = config.interactive_tag or config.interactive_ref
+        if proxy_tag:
+            job["environment"]["SER2NET_PROXY_TAG"] = proxy_tag
 
     if downloads:
         # Pre-stage artifacts LAVA fetches (applying the header / substituting a
