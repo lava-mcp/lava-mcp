@@ -209,4 +209,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    rc = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # skip interpreter shutdown: the daemon stdin reader holds the stdin lock, and
+    # finalising under it aborts with "could not acquire lock ... at shutdown"
+    os._exit(rc)
