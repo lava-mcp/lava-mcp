@@ -1080,3 +1080,67 @@ def test_list_board_sessions_drops_sessions_whose_job_finished(
     # another user's session isn't checked with this caller's token
     assert gw.manager.get(other.session_id) is other
     assert not any("/45/" in c.request.url for c in responses.calls)
+
+
+def _console_attach_server(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+    server = build_server(
+        Config(
+            url="https://lava.example",
+            gateway_enabled=True,
+            gateway_ws_url="wss://gw.example.com/gateway-ssh",
+        )
+    )
+    gw = server._lava_gateway  # type: ignore[attr-defined]
+    monkeypatch.setattr(gw, "ensure_started", lambda: None)
+    pushed: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        gw, "set_console_target", lambda sid, h, p: pushed.append((h, p)) or True
+    )
+    session = gw.manager.create(kind="console", owner="alice")
+    responses.get(
+        "https://lava.example/api/v0.3/system/whoami/", json={"user": "alice"}
+    )
+    return server, (session, pushed)
+
+
+@responses.activate
+def test_attach_console_finds_the_job_by_session_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Called without job_id, attach_console must still wire the proxy to the board
+    # its job landed on, not hand out a console that carries nothing.
+    server, (session, pushed) = _console_attach_server(monkeypatch)
+    api = "https://lava.example/api/v0.3"
+    responses.get(f"{api}/jobs/", json={"count": 1, "results": [{"id": 77}]})
+    responses.get(f"{api}/jobs/77/", json={"id": 77, "actual_device": "hawi-05"})
+    responses.get(
+        f"{api}/devices/hawi-05/dictionary/",
+        body="commands:\n  connections:\n    uart0:\n"
+        "      connect: telnet ser2net 7002\n      tags: [primary]\n",
+    )
+    content = asyncio.run(
+        server.call_tool("attach_console", {"session_id": session.session_id})
+    )
+    out = json.loads(content[0].text)
+    assert session.job_id == 77
+    assert pushed == [("ser2net", "7002")]
+    assert out["console_wired"] is True and "console_note" not in out
+    query = responses.calls[1].request.url
+    assert "definition__contains" in query and session.session_id in query
+
+
+@responses.activate
+def test_attach_console_says_when_the_console_is_not_wired(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, (session, pushed) = _console_attach_server(monkeypatch)
+    responses.get(
+        "https://lava.example/api/v0.3/jobs/", json={"count": 0, "results": []}
+    )
+    content = asyncio.run(
+        server.call_tool("attach_console", {"session_id": session.session_id})
+    )
+    out = json.loads(content[0].text)
+    assert pushed == [] and session.job_id is None
+    assert out["console_wired"] is False
+    assert "pass job_id" in out["console_note"]
