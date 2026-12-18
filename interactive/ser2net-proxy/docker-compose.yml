@@ -35,6 +35,8 @@ services:
     # (path is relative to this compose file: two levels up to the repo root); this
     # injects GATEWAY_*/SESSION_*/SER2NET_*/CONSOLE_* straight into the container.
     # Missing values fall back to console-proxy.py / console-connect.sh defaults.
+    # The ${SER2NET_PROXY_TAG} and ${SER2NET_NETWORK} interpolation in this file reads
+    # .env from this directory, which is a symlink to that same repo-root .env.
     env_file:
       - ../../.env
 
