@@ -42,6 +42,16 @@ def server_version() -> str:
         return ""
 
 
+def build_commit() -> str:
+    """The git commit the running server image was built from, or '' if unknown.
+
+    Set as ``LAVA_MCP_BUILD_COMMIT`` by the server image build on master pushes, where
+    every image is also published as ``sha-<commit>``. It identifies a master build
+    exactly, which the package version (unchanged between releases) does not.
+    """
+    return os.environ.get("LAVA_MCP_BUILD_COMMIT", "").strip()
+
+
 @dataclass
 class Config:
     """Connection + behaviour settings for the LAVA REST client and server.
@@ -129,6 +139,10 @@ class Config:
     # config — and ``LAVA_MCP_INTERACTIVE_REF`` overrides. Empty = unpinned (repo default
     # branch, proxy image's own default tag), e.g. an uninstalled dev checkout.
     interactive_ref: str = ""
+    # Image tag of the interactive and ser2net-proxy images matching interactive_ref
+    # (``sha-<commit>`` for a master build, the version for a release). Empty = use
+    # interactive_ref, the release case where tag and git ref are the same string.
+    interactive_tag: str = ""
     # temporary artifact store (hosted mode). Agents upload a build product here and
     # LAVA (or a job) fetches it back over the same 443/Caddy path as the gateway. The
     # external base URL is derived from gateway_ws_url unless artifact_base_url is set.
@@ -163,17 +177,25 @@ class Config:
         url = os.environ.get("LAVA_URL", "")
         gw_port = int(os.environ.get("LAVA_MCP_GATEWAY_PORT", "2222"))
         adv_port = os.environ.get("LAVA_MCP_GATEWAY_ADVERTISE_PORT")
-        # The interactive job assets pin themselves to the running server version by
-        # default, so a versioned container needs no asset config: the board/ser2net
-        # images and the git-fetched definitions all follow this one tag. Each piece is
+        # The interactive job assets pin themselves to the running server build by
+        # default, so a deployed container needs no asset config: the board/ser2net
+        # images and the git-fetched definitions all follow it. A master build pins to
+        # its commit (images ``sha-<commit>``), a release to its version. Each piece is
         # still individually overridable by its own env var.
+        commit = build_commit()
         ver = server_version()
+        pin_ref, pin_tag = (commit, f"sha-{commit}") if commit else (ver, ver)
         interactive_ref = os.environ.get("LAVA_MCP_INTERACTIVE_REF")
+        interactive_tag = os.environ.get("LAVA_MCP_INTERACTIVE_TAG")
         if interactive_ref is None:
-            interactive_ref = ver
+            interactive_ref = pin_ref
+            if interactive_tag is None:
+                interactive_tag = pin_tag
+        elif interactive_tag is None:
+            interactive_tag = interactive_ref  # an explicit ref names a release tag
         interactive_image = os.environ.get("LAVA_MCP_INTERACTIVE_IMAGE") or (
-            f"ghcr.io/lava-mcp/lava-mcp/interactive:{ver}"
-            if ver
+            f"ghcr.io/lava-mcp/lava-mcp/interactive:{interactive_tag}"
+            if interactive_tag
             else "ghcr.io/lava-mcp/lava-mcp/interactive:latest"
         )
         return cls(
@@ -216,6 +238,7 @@ class Config:
                 "LAVA_MCP_INTERACTIVE_PATH", "interactive/ssh-gateway.yaml"
             ),
             interactive_ref=interactive_ref,
+            interactive_tag=interactive_tag,
             artifacts_enabled=_env_bool("LAVA_MCP_ARTIFACTS_ENABLED"),
             artifact_dir=os.environ.get("LAVA_MCP_ARTIFACT_DIR", ""),
             artifact_base_url=os.environ.get("LAVA_MCP_ARTIFACT_BASE_URL", ""),

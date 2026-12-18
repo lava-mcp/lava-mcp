@@ -19,6 +19,11 @@ COPY pyproject.toml README.md ./
 COPY lava_mcp ./lava_mcp
 RUN pip install --no-cache-dir .
 
+# The commit this image was built from (set by CI on master pushes), so the server
+# pins the interactive images and definitions its jobs use to the same commit.
+ARG LAVA_MCP_BUILD_COMMIT=""
+ENV LAVA_MCP_BUILD_COMMIT=$LAVA_MCP_BUILD_COMMIT
+
 ENV LAVA_MCP_TRANSPORT=streamable-http \
     LAVA_MCP_HOST=0.0.0.0 \
     LAVA_MCP_PORT=8000
