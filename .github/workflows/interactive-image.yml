@@ -15,6 +15,12 @@ on:
       - .github/workflows/interactive-image.yml
   workflow_dispatch:
 
+# One build per branch at a time, so an older master push can't finish last and
+# move `latest` back to its image.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}/interactive
