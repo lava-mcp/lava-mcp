@@ -109,7 +109,9 @@ metadata={"source__icontains": "linux"}
 Default lookup is exact. This is the way to **find** jobs by what they built/tested
 (e.g. a boot template for a specific branch or build) rather than scanning definitions.
 Read a job's `metadata` (`get_job`) when studying it — it often explains what the job
-actually built/tested better than the definition alone.
+actually built/tested better than the definition alone. Pass
+`include_definition=False` to leave each job's YAML out of the listing for much smaller
+pages, then fetch the chosen job's YAML with `get_job_definition`.
 
 ## Tools
 
