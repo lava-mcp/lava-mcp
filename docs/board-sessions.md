@@ -61,6 +61,16 @@ The container image + test definition live in this repo under `interactive/` (pu
 to `ghcr.io/lava-mcp/lava-mcp/interactive` and fetched from this repo by the lab worker);
 the parameter contract is in `lava_mcp/jobs.py`.
 
+### Server restarts
+
+With `LAVA_MCP_SESSION_DIR` set, sessions and the gateway host key are saved to disk
+and reloaded on start, so a restart of the server doesn't end them: the board or
+console container keeps redialling (autossh, backoff capped at 60 s) and picks up where
+it left off. Without it, or for a session the server no longer knows, the container's
+dial is refused and it ends its own job after 3 refusals
+(`LAVA_GATEWAY_AUTH_DENIED_LIMIT`), freeing the board. Saved sessions older than a day
+are dropped on load.
+
 ## Build tooling at runtime
 
 The container is **Debian** (running as root), so a session can `apt-get` or build

@@ -1487,6 +1487,8 @@ def build_server(config: Config) -> FastMCP:
             session.job_id = job_ids[0] if job_ids else None
             if console_session is not None:
                 console_session.job_id = session.job_id
+                gateway.manager.save(console_session)
+            gateway.manager.save(session)
             connected = await gateway.wait_connected(
                 session.session_id, timeout=wait_seconds
             )
@@ -1904,6 +1906,7 @@ def build_server(config: Config) -> FastMCP:
                     await asyncio.to_thread(gateway.ensure_started)
                     if session.job_id is None:
                         session.job_id = job_id
+                        gateway.manager.save(session)
                     res = await _ensure_console_target(
                         client(), gateway, session, job_id
                     )
@@ -1949,6 +1952,7 @@ def build_server(config: Config) -> FastMCP:
             # already set and this just re-pushes it.
             if session.job_id is None and job_id is not None:
                 session.job_id = job_id
+                gateway.manager.save(session)
             res = await _ensure_console_target(
                 client(), gateway, session, session.job_id
             )
@@ -2036,8 +2040,9 @@ def build_server(config: Config) -> FastMCP:
             for name in artifacts.take_pending_token_deletions(user):
                 try:
                     c.delete_remote_artifact_token(name)
-                except LavaError:
-                    pass
+                except LavaError as exc:
+                    if exc.status != 404:
+                        artifacts.requeue_token_deletion(user, name)
 
         if not config.read_only:
 
