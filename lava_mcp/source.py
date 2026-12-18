@@ -36,6 +36,10 @@ def _safe_join(base: Path, relpath: str) -> Path | None:
     return target
 
 
+# seconds between attempts until the first successful sync
+_STARTUP_RETRY = 15.0
+
+
 class LavaSourceMirror:
     """Keeps a local git checkout of the LAVA source at the deployed ref, refreshed on
     a timer. Thread-safe; reads block only during the brief checkout swap."""
@@ -83,7 +87,14 @@ class LavaSourceMirror:
             except Exception as exc:  # noqa: BLE001 - background loop must not die
                 self._last_error = str(exc)
                 logger.warning("lava source mirror: sync failed: %s", exc)
-            time.sleep(self.poll_interval)
+            time.sleep(self._next_delay())
+
+    def _next_delay(self) -> float:
+        # Until the first sync succeeds, retry quickly: at startup the LAVA API is
+        # often not up yet, and docs would otherwise stay dark for a whole interval.
+        if self._ready:
+            return self.poll_interval
+        return min(self.poll_interval, _STARTUP_RETRY)
 
     def _resolve_ref(self) -> str:
         if self.explicit_ref:
