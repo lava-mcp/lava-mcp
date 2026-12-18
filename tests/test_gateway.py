@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import time
 import os
 import shutil
 import sys
@@ -851,6 +852,7 @@ def test_mode1_dialout_over_websocket() -> None:
             stderr=subprocess.PIPE,
         )
         connected = session._connected.wait(timeout=20)
+        status_while_up = session.status
     finally:
         if ssh is not None:
             ssh.terminate()
@@ -865,7 +867,9 @@ def test_mode1_dialout_over_websocket() -> None:
         asyncio.run(gw.stop())
 
     assert connected
-    assert session.status == "connected"
+    assert status_while_up == "connected"
+    # the ssh client is gone, so the tunnel is too
+    assert session.status == "disconnected"
 
 
 def _close_session_server(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
@@ -1030,8 +1034,49 @@ def test_restored_session_tunnel_reconnects(tmp_path: Any) -> None:
             listener = await conn.forward_remote_port(
                 "127.0.0.1", before.reverse_port, "127.0.0.1", 2323
             )
+            restored = gw.manager.get(before.session_id)
+            assert restored is not None and restored.status == "connected"
             listener.close()
 
     asyncio.run(scenario())
+    # once the tunnel drops the session no longer claims to be connected
     restored = gw.manager.get(before.session_id)
-    assert restored is not None and restored.status == "connected"
+    assert restored is not None
+    deadline = time.time() + 5
+    while restored.status != "disconnected" and time.time() < deadline:
+        time.sleep(0.05)
+    assert restored.status == "disconnected"
+    assert SessionManager(tmp_path).get(before.session_id) is not None
+
+
+@responses.activate
+def test_list_board_sessions_drops_sessions_whose_job_finished(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A job that ends without close_* (timeout, cancelled in LAVA) must not leave
+    # its board and console sessions listed as live.
+    server, ended = _close_session_server(monkeypatch)
+    gw = server._lava_gateway  # type: ignore[attr-defined]
+    ended.owner = "alice"
+    ended.status = "connected"
+    console = gw.manager.create(kind="console")
+    console.owner, console.job_id = "alice", 42
+    live = gw.manager.create(kind="board")
+    live.owner, live.job_id = "alice", 43
+    unknown = gw.manager.create(kind="board")
+    unknown.owner, unknown.job_id = "alice", 44
+    other = gw.manager.create(kind="board")
+    other.owner, other.job_id = "bob", 45
+    api = "https://lava.example/api/v0.3/jobs"
+    responses.get(f"{api}/42/", json={"id": 42, "state": "Finished"})
+    responses.get(f"{api}/43/", json={"id": 43, "state": "Running"})
+    responses.get(f"{api}/44/", status=404)
+    content = asyncio.run(server.call_tool("list_board_sessions", {}))
+    listed = {json.loads(c.text)["session_id"] for c in content}
+    assert listed == {live.session_id, unknown.session_id}
+    assert gw.manager.get(ended.session_id) is None
+    assert gw.manager.get(console.session_id) is None
+    assert ended.status == "closed"
+    # another user's session isn't checked with this caller's token
+    assert gw.manager.get(other.session_id) is other
+    assert not any("/45/" in c.request.url for c in responses.calls)

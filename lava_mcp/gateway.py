@@ -160,12 +160,14 @@ class BoardSession:
     # (host, port) of the ser2net endpoint this console session should relay, discovered
     # from the board container at runtime and pushed to the proxy via set_console_target
     console_target: tuple[str, str] | None = None
-    status: str = "pending"  # pending -> connected -> closed
+    status: str = "pending"  # pending -> connected <-> disconnected -> closed
     created: float = field(default_factory=time.time)
     # short-lived public keys authorised for human access, mapped to expiry (epoch s)
     human_keys: dict[str, float] = field(default_factory=dict)
     # set (from the gateway loop) when the container's reverse tunnel registers
     _connected: threading.Event = field(default_factory=threading.Event, repr=False)
+    # live reverse tunnels (autossh can redial before the old connection is reaped)
+    _tunnels: int = field(default=0, repr=False)
 
     def authorize_human(self, public_key: str, ttl: float) -> float:
         """Authorise an ephemeral human public key for ``ttl`` seconds; return expiry."""
@@ -350,6 +352,7 @@ class _GatewaySSHServer(asyncssh.SSHServer):
         self._allowed = True
         self._session: BoardSession | None = None
         self._role: str | None = None  # "agent" (dial-out) | "human" (watcher)
+        self._forwarding = False  # this connection holds the session's reverse tunnel
 
     def connection_made(self, conn: asyncssh.SSHServerConnection) -> None:
         peer = conn.get_extra_info("peername")
@@ -373,6 +376,22 @@ class _GatewaySSHServer(asyncssh.SSHServer):
                 ",".join(str(n) for n in self._allow_networks) or "<empty>",
             )
             conn.close()
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        # The board container / console proxy dropped its tunnel. Mark the session
+        # disconnected (unless it was closed or another tunnel already replaced it), so
+        # a session whose job has gone stops being listed as connected.
+        session = self._session
+        if not self._forwarding or session is None:
+            return
+        self._forwarding = False
+        session._tunnels = max(0, session._tunnels - 1)
+        if session._tunnels or self._manager.get(session.session_id) is not session:
+            return
+        session.status = "disconnected"
+        session._connected.clear()
+        self._manager.save(session)
+        logger.info("gateway: tunnel lost for %s (DISCONNECTED)", session.session_id)
 
     def begin_auth(self, username: str) -> bool:
         self._username = username
@@ -431,6 +450,9 @@ class _GatewaySSHServer(asyncssh.SSHServer):
                 listen_host,
             )
             return False
+        if not self._forwarding:
+            self._forwarding = True
+            self._session._tunnels += 1
         self._session.status = "connected"
         self._session._connected.set()
         logger.info(
