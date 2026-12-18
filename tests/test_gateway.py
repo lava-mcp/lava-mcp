@@ -871,3 +871,26 @@ def test_close_board_session_cancels_then_removes(
     out = _call_close(server, session.session_id)
     assert out["closed"] is True
     assert server._lava_gateway.manager.get(session.session_id) is None
+
+
+@responses.activate
+def test_open_console_session_asks_for_personal_visibility(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The job environment carries the session's gateway key, so the job
+    # must not be readable by everyone.
+    server = build_server(
+        Config(
+            url="https://lava.example",
+            gateway_enabled=True,
+            gateway_ws_url="wss://gw.example.com/gateway-ssh",
+        )
+    )
+    monkeypatch.setattr(server._lava_gateway, "ensure_started", lambda: None)
+    responses.get(
+        "https://lava.example/api/v0.3/system/whoami/", json={"user": "alice"}
+    )
+    content = asyncio.run(server.call_tool("open_console_session", {}))
+    out = json.loads(content[0].text)
+    assert "SESSION_PRIVATE_KEY_B64" in out["job_environment"]
+    assert out["add_to_job"]["step_2_visibility"] == "personal"
