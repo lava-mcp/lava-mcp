@@ -201,9 +201,14 @@ class LavaClient:
         return page
 
     # -- jobs --------------------------------------------------------------
-    def list_jobs(self, limit: int = 25, **filters: Any) -> dict[str, Any]:
+    def list_jobs(
+        self, limit: int = 25, *, include_definition: bool = True, **filters: Any
+    ) -> dict[str, Any]:
         page = self._list("jobs/", limit, **filters)
-        page["results"] = [_without_job_token(job) for job in page["results"]]
+        page["results"] = [
+            _without_list_only_fields(_without_job_token(job), include_definition)
+            for job in page["results"]
+        ]
         return page
 
     def get_job(self, job_id: int | str) -> Any:
@@ -330,6 +335,28 @@ def _without_job_token(job: Any) -> Any:
     """
     if isinstance(job, dict):
         job.pop("token", None)
+    return job
+
+
+# Large TestJob fields left out of list_jobs records. get_job and
+# get_job_definition still return them for a single job.
+_JOB_LIST_DROPPED_FIELDS = ("original_definition", "multinode_definition")
+
+
+def _without_list_only_fields(job: Any, include_definition: bool = True) -> Any:
+    """Drop the bulky definition copies from a TestJob record in a list.
+
+    Each job's ``original_definition`` (and ``multinode_definition`` for
+    MultiNode jobs) roughly doubles its size next to ``definition``, so a
+    page of 25 jobs runs to well over 100k characters. With
+    ``include_definition`` false, ``definition`` goes too, which leaves
+    mostly the job's state and metadata.
+    """
+    if isinstance(job, dict):
+        for field in _JOB_LIST_DROPPED_FIELDS:
+            job.pop(field, None)
+        if not include_definition:
+            job.pop("definition", None)
     return job
 
 

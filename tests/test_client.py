@@ -307,3 +307,41 @@ def test_job_records_drop_token(client: LavaClient) -> None:
     assert "token" not in listed and listed["id"] == 7
     fetched = client.get_job(7)
     assert "token" not in fetched and fetched["state"] == "Finished"
+
+
+@responses.activate
+def test_list_jobs_drops_extra_definitions(client: LavaClient) -> None:
+    # list_jobs leaves the large definition copies to get_job/get_job_definition.
+    job = {
+        "id": 7,
+        "definition": "job_name: x",
+        "original_definition": "job_name: x",
+        "multinode_definition": "job_name: x",
+    }
+    responses.get(BASE + "jobs/", json={"count": 1, "next": None, "results": [job]})
+    responses.get(BASE + "jobs/7/", json=dict(job))
+    listed = client.list_jobs()["results"][0]
+    assert "original_definition" not in listed
+    assert "multinode_definition" not in listed
+    assert listed["definition"] == "job_name: x"
+    fetched = client.get_job(7)
+    assert fetched["original_definition"] == "job_name: x"
+    assert client.get_job_definition(7) == "job_name: x"
+
+
+@responses.activate
+def test_list_jobs_can_leave_out_definition(client: LavaClient) -> None:
+    job = {
+        "id": 7,
+        "definition": "job_name: x",
+        "original_definition": "job_name: x",
+        "multinode_definition": "job_name: x",
+    }
+    responses.get(BASE + "jobs/", json={"count": 1, "next": None, "results": [job]})
+    page = client.list_jobs(include_definition=False, definition__contains="x")
+    listed = page["results"][0]
+    assert listed == {"id": 7}
+    # definition* query filters still reach LAVA alongside the flag.
+    params = responses.calls[0].request.params
+    assert params["definition__contains"] == "x"
+    assert "include_definition" not in params

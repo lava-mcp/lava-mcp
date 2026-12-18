@@ -1244,11 +1244,18 @@ def build_server(config: Config) -> FastMCP:
         device_type: str | None = None,
         metadata: dict | None = None,
         limit: int = 25,
+        include_definition: bool = True,
     ) -> Any:
         """List test jobs, newest first, with optional filters.
 
         state is e.g. Submitted/Scheduling/Scheduled/Running/Canceling/Finished;
         health is Unknown/Complete/Incomplete/Canceled.
+
+        Records leave out original_definition and multinode_definition to keep
+        pages small; use get_job_definition for a job's submitted YAML. Set
+        include_definition false to leave out definition as well, for much smaller
+        pages when scanning jobs, then fetch the YAML of the job you pick with
+        get_job_definition.
 
         metadata filters on the job's metadata dict (what submitters record about a
         build/source — see get_job): pass {key: value}, each becomes a LAVA
@@ -1262,6 +1269,7 @@ def build_server(config: Config) -> FastMCP:
         """
         return client().list_jobs(
             limit=limit,
+            include_definition=include_definition,
             state=state,
             health=health,
             # LAVA's submitter filter is a related filter on User, so a bare

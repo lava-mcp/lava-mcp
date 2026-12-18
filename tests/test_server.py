@@ -568,6 +568,21 @@ def test_list_jobs_filters_submitter_by_username() -> None:
 
 
 @responses.activate
+def test_list_jobs_can_leave_out_definition() -> None:
+    # include_definition=False is applied to the records, not sent to LAVA.
+    job = {"id": 7, "state": "Finished", "definition": "job_name: x"}
+    responses.get(
+        "https://lava.example/api/v0.3/jobs/",
+        json={"count": 1, "next": None, "results": [job]},
+    )
+    server = build_server(Config(url="https://lava.example", token="t"))
+    result = asyncio.run(server.call_tool("list_jobs", {"include_definition": False}))
+    assert "include_definition" not in responses.calls[0].request.params
+    assert "job_name: x" not in str(result)
+    assert "Finished" in str(result)
+
+
+@responses.activate
 def test_find_boot_template_filters_on_requested_device_type() -> None:
     # TestJob has no device_type field, and LAVA ignores undeclared filters,
     # so the device type must go in requested_device_type.
