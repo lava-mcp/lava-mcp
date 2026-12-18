@@ -105,6 +105,20 @@ def test_build_interactive_job_carries_session_params() -> None:
     assert params["SESSION_PUBLIC_KEY"] == session.public_key
 
 
+def test_build_interactive_job_pins_device() -> None:
+    cfg = Config(url="https://x", gateway_ws_url="wss://gw.example.com/gateway-ssh")
+    session = SessionManager().create(device_type="qcs6490")
+    job = yaml.safe_load(
+        build_interactive_job(cfg, session, device_type="qcs6490", device="rb3g2-01")
+    )
+    assert job["device"] == "rb3g2-01"
+    assert job["device_type"] == "qcs6490"
+    # the remote-access tag stays, so LAVA itself still enforces the opt-in
+    assert job["tags"] == ["allow-remote-access"]
+    unpinned = yaml.safe_load(build_interactive_job(cfg, session, device_type="qcs6490"))
+    assert "device" not in unpinned
+
+
 def test_build_interactive_job_with_console_adds_proxy_but_no_ser2net_endpoint() -> (
     None
 ):

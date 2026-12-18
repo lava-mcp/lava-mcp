@@ -32,8 +32,11 @@ def build_interactive_job(
     console_session: BoardSession | None = None,
     downloads: list[dict[str, Any]] | None = None,
     private: bool = True,
+    device: str | None = None,
 ) -> str:
     """Return the YAML job definition for an interactive session on ``device_type``.
+
+    ``device`` pins the job to that one board with a top-level ``device:`` key.
 
     When ``console_session`` is given, the job also runs the ser2net-proxy as a Test
     Services container so the board's serial console is reachable (via attach_console)
@@ -108,6 +111,8 @@ def build_interactive_job(
         # low priority so agentic use queues behind regular CI rather than displacing it.
         "priority": "low",
     }
+    if device:
+        job["device"] = device
     # Strongly recommended personal (the per-session SSH private key is in the job
     # text), the default — but a caller may opt out.
     if private:
