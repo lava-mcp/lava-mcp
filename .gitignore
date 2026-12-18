@@ -10,3 +10,4 @@ venv/
 .mypy_cache/
 .coverage
 .env
+!interactive/ser2net-proxy/.env
