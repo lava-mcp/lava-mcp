@@ -89,3 +89,11 @@ def test_resolve_ref_prefers_explicit_then_version(tmp_path) -> None:
         ref_from_version=lambda v: "",
     )
     assert blank._resolve_ref() == ""
+
+
+def test_retries_quickly_until_first_sync(tmp_path) -> None:
+    # at startup LAVA may not answer yet; don't leave docs dark for a full interval
+    m = _mirror(tmp_path, ready=False)
+    assert m._next_delay() == 15.0
+    m._ready = True
+    assert m._next_delay() == m.poll_interval == 300.0

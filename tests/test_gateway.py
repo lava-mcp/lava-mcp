@@ -105,6 +105,20 @@ def test_build_interactive_job_carries_session_params() -> None:
     assert params["SESSION_PUBLIC_KEY"] == session.public_key
 
 
+def test_build_interactive_job_pins_device() -> None:
+    cfg = Config(url="https://x", gateway_ws_url="wss://gw.example.com/gateway-ssh")
+    session = SessionManager().create(device_type="qcs6490")
+    job = yaml.safe_load(
+        build_interactive_job(cfg, session, device_type="qcs6490", device="rb3g2-01")
+    )
+    assert job["device"] == "rb3g2-01"
+    assert job["device_type"] == "qcs6490"
+    # the remote-access tag stays, so LAVA itself still enforces the opt-in
+    assert job["tags"] == ["allow-remote-access"]
+    unpinned = yaml.safe_load(build_interactive_job(cfg, session, device_type="qcs6490"))
+    assert "device" not in unpinned
+
+
 def test_build_interactive_job_with_console_adds_proxy_but_no_ser2net_endpoint() -> (
     None
 ):
@@ -857,3 +871,26 @@ def test_close_board_session_cancels_then_removes(
     out = _call_close(server, session.session_id)
     assert out["closed"] is True
     assert server._lava_gateway.manager.get(session.session_id) is None
+
+
+@responses.activate
+def test_open_console_session_asks_for_personal_visibility(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The job environment carries the session's gateway key, so the job
+    # must not be readable by everyone.
+    server = build_server(
+        Config(
+            url="https://lava.example",
+            gateway_enabled=True,
+            gateway_ws_url="wss://gw.example.com/gateway-ssh",
+        )
+    )
+    monkeypatch.setattr(server._lava_gateway, "ensure_started", lambda: None)
+    responses.get(
+        "https://lava.example/api/v0.3/system/whoami/", json={"user": "alice"}
+    )
+    content = asyncio.run(server.call_tool("open_console_session", {}))
+    out = json.loads(content[0].text)
+    assert "SESSION_PRIVATE_KEY_B64" in out["job_environment"]
+    assert out["add_to_job"]["step_2_visibility"] == "personal"

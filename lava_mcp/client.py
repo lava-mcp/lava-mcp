@@ -196,14 +196,18 @@ class LavaClient:
         return self._list("devicetypes/", limit, **filters)
 
     def list_workers(self, limit: int = 100) -> dict[str, Any]:
-        return self._list("workers/", limit)
+        page = self._list("workers/", limit)
+        page["results"] = [_without_worker_token(w) for w in page["results"]]
+        return page
 
     # -- jobs --------------------------------------------------------------
     def list_jobs(self, limit: int = 25, **filters: Any) -> dict[str, Any]:
-        return self._list("jobs/", limit, **filters)
+        page = self._list("jobs/", limit, **filters)
+        page["results"] = [_without_job_token(job) for job in page["results"]]
+        return page
 
     def get_job(self, job_id: int | str) -> Any:
-        return self._get_json(f"jobs/{job_id}/")
+        return _without_job_token(self._get_json(f"jobs/{job_id}/"))
 
     def get_job_definition(self, job_id: int | str) -> str:
         job = self.get_job(job_id)
@@ -300,10 +304,33 @@ def device_dict_allows_test_services(dict_text: str) -> bool:
     return isinstance(params, dict) and params.get("allow_test_services") is True
 
 
+def _without_worker_token(worker: Any) -> Any:
+    """Drop the worker's ``token`` from a Worker record.
+
+    LAVA includes it for superusers only. It is the credential the worker
+    uses to talk to the server, and lava-mcp never needs it, so keep it
+    out of what agents see.
+    """
+    if isinstance(worker, dict):
+        worker.pop("token", None)
+    return worker
+
+
 def _clean(params: dict[str, Any] | None) -> dict[str, Any] | None:
     if not params:
         return None
     return {k: v for k, v in params.items() if v is not None}
+
+
+def _without_job_token(job: Any) -> Any:
+    """Drop the job's dispatcher ``token`` from a TestJob record.
+
+    LAVA includes it for superusers only. lava-mcp never needs it, and it
+    is a credential for that job, so keep it out of what agents see.
+    """
+    if isinstance(job, dict):
+        job.pop("token", None)
+    return job
 
 
 def _maybe_json(resp: requests.Response) -> Any:

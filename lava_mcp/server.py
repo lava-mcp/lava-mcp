@@ -507,6 +507,47 @@ def _require_remote_access_device(
         )
 
 
+# LAVA schedules onto a board only in these health states.
+_SCHEDULABLE_HEALTH = ("Good", "Unknown")
+
+
+def _require_session_device(
+    client: LavaClient, device_type: str, hostname: str, tag: str
+) -> None:
+    """Ensure ``hostname`` can host an interactive session of ``device_type``.
+
+    The board must exist, be of ``device_type``, be in a health state LAVA
+    schedules onto, and carry the remote-access tag. Otherwise the job would be
+    refused or queue forever.
+    """
+    try:
+        dev = client.get_device(hostname)
+    except LavaError as exc:
+        if exc.status == 404:
+            raise ValueError(f"No device {hostname!r} on this LAVA instance.") from exc
+        raise
+    dev_type = dev.get("device_type")
+    if dev_type != device_type:
+        raise ValueError(
+            f"Device {hostname!r} is a {dev_type!r}, not a {device_type!r}. "
+            f"Pass device_type={dev_type!r}."
+        )
+    health = dev.get("health")
+    if health not in _SCHEDULABLE_HEALTH:
+        raise PermissionError(
+            f"Device {hostname!r} has health {health!r}, so LAVA will not schedule "
+            "a session on it. Ask a lab admin, or choose another board."
+        )
+    if not tag:
+        return
+    result = client.list_devices(hostname=hostname, limit=1, **{"tags__name": tag})
+    if not result.get("count"):
+        raise PermissionError(
+            f"Remote access is not enabled for device {hostname!r}: it does not "
+            f"carry the {tag!r} tag. Ask a lab admin to tag it for remote access."
+        )
+
+
 def _require_test_services_device(client: LavaClient, hostname: str) -> None:
     """Ensure ``hostname`` opts into LAVA Test Services, needed for the serial console.
 
@@ -1170,12 +1211,16 @@ def build_server(config: Config) -> FastMCP:
         {"branch__startswith": "release/"}, {"source__icontains": "linux"}. Default
         lookup is exact. This is the way to FIND jobs by what they built/tested (e.g. a
         boot template for a specific branch or build) rather than scanning definitions.
+
+        submitter is a LAVA username, e.g. the user whoami returns.
         """
         return client().list_jobs(
             limit=limit,
             state=state,
             health=health,
-            submitter=submitter,
+            # LAVA's submitter filter is a related filter on User, so a bare
+            # value is matched against the user id; match the name instead.
+            submitter__username=submitter,
             requested_device_type=device_type,
             **_metadata_filters(metadata),
         )
@@ -1320,6 +1365,11 @@ def build_server(config: Config) -> FastMCP:
             (LAVA_SOURCE_REPO/REF, when the deployment declares it). If neither is
             available, go ahead. This is not enforced, but a board's time is scarce and
             deploy parameters differ per method, so confirm rather than guess.
+
+            To run on one specific board, add a top-level `device: <hostname>`
+            (single-node jobs; the board must be of the job's `device_type`).
+            `worker: <hostname>` limits it to the boards on one worker. Don't use
+            `tags:` for this: tags pick boards by capability, not by name.
             """
             return client().submit_job(definition)
 
@@ -1346,6 +1396,7 @@ def build_server(config: Config) -> FastMCP:
             console: bool = False,
             downloads: list[dict] | None = None,
             private: bool = True,
+            device: str | None = None,
         ) -> Any:
             """Open a shell in a container running *next to* the board (not on it).
 
@@ -1385,19 +1436,32 @@ def build_server(config: Config) -> FastMCP:
             could read in a public job, so keeping it personal is STRONGLY recommended.
             It is not forced: pass private=False only if you deliberately want the job at
             the instance's default visibility and accept that the key is then exposed.
+
+            Pass `device` (a board hostname of `device_type`) to open the session on
+            that one board instead of any free board of the type. It must be in Good
+            or Unknown health and tagged for remote access; the job then waits for
+            that board only.
             """
             user = require_user(config.http_allow_users)
             if not config.gateway_ws_url:
                 return {"error": _WS_NOT_CONFIGURED}
-            _require_remote_access_device(
-                client(), device_type, config.remote_access_tag
-            )
+            if device:
+                _require_session_device(
+                    client(), device_type, device, config.remote_access_tag
+                )
+            else:
+                _require_remote_access_device(
+                    client(), device_type, config.remote_access_tag
+                )
             await asyncio.to_thread(gateway.ensure_started)
             console_session = None
             if console:
-                _require_test_services_device_type(
-                    client(), device_type, config.remote_access_tag
-                )
+                if device:
+                    _require_test_services_device(client(), device)
+                else:
+                    _require_test_services_device_type(
+                        client(), device_type, config.remote_access_tag
+                    )
                 console_session = gateway.manager.create(
                     device_type=device_type, kind="console", owner=user
                 )
@@ -1416,6 +1480,7 @@ def build_server(config: Config) -> FastMCP:
                 console_session=console_session,
                 downloads=downloads,
                 private=private,
+                device=device,
             )
             result = client().submit_job(job_yaml)
             job_ids = result.get("job_ids") if isinstance(result, dict) else None
@@ -1687,7 +1752,9 @@ def build_server(config: Config) -> FastMCP:
 
             You do NOT need to find an example in any repo: this call returns, in
             ``add_to_job``, the exact ``services`` test action to paste in and the full
-            list of ``environment:`` values to set. Once the job boots and the proxy
+            list of ``environment:`` values to set. The environment carries the
+            session's gateway key, so submit the job with ``visibility: personal``.
+            Once the job boots and the proxy
             connects, call ``attach_console(session_id)``. Requires the device dict to
             allow Test Services (check_serial_console_support).
 
@@ -1742,6 +1809,13 @@ def build_server(config: Config) -> FastMCP:
                     "per-board and unknown until LAVA schedules the job, so the "
                     "server discovers the assigned board's endpoint and pushes it "
                     "to the proxy for you (see step 'then')."
+                ),
+                "step_2_visibility": "personal",
+                "step_2_visibility_note": (
+                    "Set top-level `visibility: personal` on the job. "
+                    "SESSION_PRIVATE_KEY_B64 is this session's gateway key, and "
+                    "anyone who can read the job definition could use it to "
+                    "take the session's tunnel before the proxy does."
                 ),
                 "step_3_console_ready_action": build_console_ready_action(),
                 "step_3_note": (

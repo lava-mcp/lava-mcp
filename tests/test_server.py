@@ -5,6 +5,7 @@ import asyncio
 import pytest
 import responses
 
+from lava_mcp.client import LavaError
 from lava_mcp.config import Config
 from lava_mcp.server import (
     _WS_NOT_CONFIGURED,
@@ -18,6 +19,7 @@ from lava_mcp.server import (
     _ref_from_version,
     _require_owner,
     _require_remote_access_device,
+    _require_session_device,
     _require_test_services_device,
     _require_test_services_device_type,
     _token_names_only,
@@ -174,6 +176,19 @@ class _FakeDevicesClient:
         return {"count": self._count, "results": results}
 
 
+class _FakeDeviceClient(_FakeDevicesClient):
+    """Stub LavaClient with one device record for the device-pin tests."""
+
+    def __init__(self, device: dict | None, tagged: bool = True) -> None:
+        super().__init__(count=1 if tagged else 0)
+        self._device = device
+
+    def get_device(self, hostname: str) -> dict:
+        if self._device is None:
+            raise LavaError("HTTP 404", status=404)
+        return self._device
+
+
 class _FakeServicesClient:
     """Stub LavaClient exposing allows_test_services for the console-gate tests."""
 
@@ -286,6 +301,39 @@ def test_require_test_services_device_passes_when_allowed() -> None:
 def test_require_test_services_device_raises_when_disabled() -> None:
     with pytest.raises(PermissionError, match="allow_test_services"):
         _require_test_services_device(_FakeServicesClient(allowed=False), "rb3g2-01")
+
+
+_BOARD = {"hostname": "rb3g2-01", "device_type": "qcs6490", "health": "Good"}
+
+
+def test_require_session_device_passes_for_good_tagged_board() -> None:
+    client = _FakeDeviceClient(_BOARD)
+    _require_session_device(client, "qcs6490", "rb3g2-01", "allow-remote-access")
+    # the tag is checked on that board, not just on its device-type
+    assert client.calls[0]["hostname"] == "rb3g2-01"
+    assert client.calls[0]["tags__name"] == "allow-remote-access"
+
+
+def test_require_session_device_raises_for_unknown_board() -> None:
+    with pytest.raises(ValueError, match="No device"):
+        _require_session_device(_FakeDeviceClient(None), "qcs6490", "nope", "")
+
+
+def test_require_session_device_raises_for_wrong_device_type() -> None:
+    with pytest.raises(ValueError, match="device_type='qcs6490'"):
+        _require_session_device(_FakeDeviceClient(_BOARD), "sm8550", "rb3g2-01", "")
+
+
+def test_require_session_device_raises_when_not_schedulable() -> None:
+    board = dict(_BOARD, health="Maintenance")
+    with pytest.raises(PermissionError, match="Maintenance"):
+        _require_session_device(_FakeDeviceClient(board), "qcs6490", "rb3g2-01", "")
+
+
+def test_require_session_device_raises_when_untagged() -> None:
+    client = _FakeDeviceClient(_BOARD, tagged=False)
+    with pytest.raises(PermissionError, match="allow-remote-access"):
+        _require_session_device(client, "qcs6490", "rb3g2-01", "allow-remote-access")
 
 
 class _FakePerBoardServicesClient:
@@ -502,6 +550,21 @@ def test_find_boot_template_registered() -> None:
     server = build_server(Config(url="https://x"))
     names = {t.name for t in _asyncio.run(server.list_tools())}
     assert "find_boot_template" in names
+
+
+@responses.activate
+def test_list_jobs_filters_submitter_by_username() -> None:
+    # LAVA matches a bare submitter= against the user id (HTTP 400 for a
+    # name), so the tool must send submitter__username.
+    responses.get(
+        "https://lava.example/api/v0.3/jobs/",
+        json={"count": 0, "next": None, "results": []},
+    )
+    server = build_server(Config(url="https://lava.example", token="t"))
+    asyncio.run(server.call_tool("list_jobs", {"submitter": "alice"}))
+    params = responses.calls[0].request.params
+    assert params["submitter__username"] == "alice"
+    assert "submitter" not in params
 
 
 @responses.activate
