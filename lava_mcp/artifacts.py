@@ -141,6 +141,7 @@ class ArtifactStore:
         # as a LAVA user, so removals are flushed when that owner next calls a tool.
         self._pending_token_deletions: set[tuple[str, str]] = set()
         self._load()
+        self._load_pending()
 
     # -- persistence -------------------------------------------------------
     def _meta_path(self, artifact_id: str) -> Path:
@@ -161,6 +162,27 @@ class ArtifactStore:
                 logger.warning("artifact: ignoring unreadable metadata %s", meta.name)
                 continue
             self._artifacts[art.artifact_id] = art
+
+    def _pending_path(self) -> Path:
+        # not *.json, so _load does not take it for artifact metadata
+        return self.root / "pending-token-deletions"
+
+    def _load_pending(self) -> None:
+        try:
+            pairs = json.loads(self._pending_path().read_text())
+            self._pending_token_deletions = {(str(o), str(n)) for o, n in pairs}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError):
+            logger.warning("artifact: ignoring unreadable pending token deletions")
+
+    def _save_pending(self) -> None:
+        # called with self._lock held; keeps queued LAVA token deletions across a
+        # restart so their tokens are not orphaned in the owner's account
+        path = self._pending_path()
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(sorted(self._pending_token_deletions)))
+        os.replace(tmp, path)
 
     def _persist(self, art: Artifact) -> None:
         self._meta_path(art.artifact_id).write_text(json.dumps(asdict(art)))
@@ -420,6 +442,7 @@ class ArtifactStore:
             self._remove_files(artifact_id)
             if art.lava_token_name:
                 self._pending_token_deletions.add((art.owner, art.lava_token_name))
+                self._save_pending()
         return art
 
     def list_for(self, owner: str) -> list[Artifact]:
@@ -440,6 +463,7 @@ class ArtifactStore:
             self._remove_files(art.artifact_id)
             if art.lava_token_name:
                 self._pending_token_deletions.add((art.owner, art.lava_token_name))
+                self._save_pending()
 
     def reap(self) -> list[Artifact]:
         """Delete expired artifacts; returns those removed (LAVA tokens are queued)."""
@@ -448,12 +472,20 @@ class ArtifactStore:
             self._reap_one(art)
         return expired
 
+    def requeue_token_deletion(self, owner: str, name: str) -> None:
+        """Put back a token deletion that failed, to retry on a later call."""
+        with self._lock:
+            self._pending_token_deletions.add((owner, name))
+            self._save_pending()
+
     def take_pending_token_deletions(self, owner: str) -> list[str]:
         """Pop and return LAVA token names awaiting deletion for ``owner`` (the caller
         deletes them via that user's client, since the reaper has no LAVA identity)."""
         with self._lock:
             taken = [n for (o, n) in self._pending_token_deletions if o == owner]
             self._pending_token_deletions -= {(owner, n) for n in taken}
+            if taken:
+                self._save_pending()
         return taken
 
 

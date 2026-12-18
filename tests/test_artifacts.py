@@ -140,3 +140,19 @@ def test_list_for_is_owner_scoped(tmp_path) -> None:
     store.create("a.bin", 1, "alice")
     store.create("b.bin", 1, "bob")
     assert [a.filename for a in store.list_for("alice")] == ["a.bin"]
+
+
+def test_pending_token_deletions_survive_a_restart(tmp_path) -> None:
+    store = make_store(tmp_path)
+    art, _ = store.create("a.bin", 1, "alice")
+    store.set_lava_token_name(art.artifact_id, "lava-mcp-artifact-x")
+    store.delete(art.artifact_id, owner="alice")
+    # a restart before alice's next call must not orphan her LAVA token
+    again = make_store(tmp_path)
+    assert again.take_pending_token_deletions("alice") == ["lava-mcp-artifact-x"]
+    assert make_store(tmp_path).take_pending_token_deletions("alice") == []
+    # a failed delete is put back for a later call
+    again.requeue_token_deletion("alice", "lava-mcp-artifact-x")
+    assert make_store(tmp_path).take_pending_token_deletions("alice") == [
+        "lava-mcp-artifact-x"
+    ]

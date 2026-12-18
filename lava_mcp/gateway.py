@@ -21,13 +21,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ipaddress
+import json
 import logging
+import os
 import socket
 import threading
 import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import asyncssh
@@ -128,6 +131,15 @@ def free_port() -> int:
     return int(port)
 
 
+def _write_private(path: Path, text: str) -> None:
+    """Atomically write ``text`` to ``path``, readable by the owner only."""
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 @dataclass
 class BoardSession:
     session_id: str
@@ -171,6 +183,45 @@ class BoardSession:
     def revoke_human_keys(self) -> None:
         self.human_keys.clear()
 
+    def to_record(self) -> dict[str, Any]:
+        """The session's persisted state. Includes the private key."""
+        return {
+            "session_id": self.session_id,
+            "private_key": self.private_key,
+            "public_key": self.public_key,
+            "reverse_port": self.reverse_port,
+            "kind": self.kind,
+            "container_user": self.container_user,
+            "device_type": self.device_type,
+            "job_id": self.job_id,
+            "owner": self.owner,
+            "console_session_id": self.console_session_id,
+            "console_target": list(self.console_target) if self.console_target else None,
+            "created": self.created,
+            "human_keys": self.human_keys,
+        }
+
+    @classmethod
+    def from_record(cls, data: dict[str, Any]) -> "BoardSession":
+        """Rebuild a saved session. Its tunnel has to dial in again, so it starts
+        out pending."""
+        target = data.get("console_target")
+        return cls(
+            session_id=data["session_id"],
+            private_key=data["private_key"],
+            public_key=data["public_key"],
+            reverse_port=int(data["reverse_port"]),
+            kind=data.get("kind", "container"),
+            container_user=data.get("container_user", "root"),
+            device_type=data.get("device_type"),
+            job_id=data.get("job_id"),
+            owner=data.get("owner"),
+            console_session_id=data.get("console_session_id"),
+            console_target=(str(target[0]), str(target[1])) if target else None,
+            created=float(data.get("created", time.time())),
+            human_keys={str(k): float(v) for k, v in data.get("human_keys", {}).items()},
+        )
+
     def public_view(self) -> dict[str, Any]:
         """Session info safe to return to a client (no private key)."""
         return {
@@ -185,10 +236,60 @@ class BoardSession:
 
 
 class SessionManager:
-    """In-memory registry of board sessions, keyed by session id."""
+    """Registry of board sessions, keyed by session id.
 
-    def __init__(self) -> None:
+    With ``state_dir`` set, each session is also saved there as
+    ``<session_id>.json`` (owner-only, it holds the session's private key) and
+    reloaded on start, so a server restart does not lose live sessions: their
+    in-job tunnels dial in again with the same key and port. Without it the
+    registry is in memory only.
+    """
+
+    def __init__(
+        self, state_dir: str | os.PathLike[str] | None = None, max_age: float = 86400.0
+    ) -> None:
         self.sessions: dict[str, BoardSession] = {}
+        self._lock = threading.Lock()
+        self.state_dir = Path(state_dir) if state_dir else None
+        if self.state_dir is not None:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(self.state_dir, 0o700)
+            self._load(max_age)
+
+    def _path(self, session_id: str) -> Path:
+        assert self.state_dir is not None
+        return self.state_dir / f"{session_id}.json"
+
+    def _load(self, max_age: float) -> None:
+        assert self.state_dir is not None
+        now = time.time()
+        for path in self.state_dir.glob("s-*.json"):
+            try:
+                session = BoardSession.from_record(json.loads(path.read_text()))
+            except (OSError, ValueError, KeyError, TypeError, IndexError):
+                logger.warning("gateway: ignoring unreadable session file %s", path.name)
+                continue
+            if now - session.created > max_age:
+                logger.info("gateway: dropping expired session %s", session.session_id)
+                path.unlink(missing_ok=True)
+                continue
+            self.sessions[session.session_id] = session
+        if self.sessions:
+            logger.info("gateway: restored %d session(s)", len(self.sessions))
+
+    def save(self, session: BoardSession) -> None:
+        """Persist ``session`` (no-op without a state dir)."""
+        if self.state_dir is None:
+            return
+        _write_private(self._path(session.session_id), json.dumps(session.to_record()))
+
+    def _new_port(self) -> int:
+        # a restored session's port is not bound until its tunnel dials in again
+        used = {s.reverse_port for s in self.sessions.values()}
+        while True:
+            port = free_port()
+            if port not in used:
+                return port
 
     def create(
         self,
@@ -197,26 +298,43 @@ class SessionManager:
         owner: str | None = None,
     ) -> BoardSession:
         private, public = generate_keypair()
-        session = BoardSession(
-            session_id="s-" + uuid.uuid4().hex[:12],
-            private_key=private,
-            public_key=public,
-            reverse_port=free_port(),
-            kind=kind,
-            device_type=device_type,
-            owner=owner,
-        )
-        self.sessions[session.session_id] = session
+        with self._lock:
+            session = BoardSession(
+                session_id="s-" + uuid.uuid4().hex[:12],
+                private_key=private,
+                public_key=public,
+                reverse_port=self._new_port(),
+                kind=kind,
+                device_type=device_type,
+                owner=owner,
+            )
+            self.sessions[session.session_id] = session
+        self.save(session)
         return session
 
     def get(self, session_id: str) -> BoardSession | None:
         return self.sessions.get(session_id)
 
     def remove(self, session_id: str) -> BoardSession | None:
-        return self.sessions.pop(session_id, None)
+        session = self.sessions.pop(session_id, None)
+        if session is not None and self.state_dir is not None:
+            self._path(session_id).unlink(missing_ok=True)
+        return session
 
     def list(self) -> list[BoardSession]:
         return list(self.sessions.values())
+
+    def load_host_key(self) -> asyncssh.SSHKey:
+        """The gateway's SSH host key, kept in the state dir so it survives a
+        restart; a fresh one each start without a state dir."""
+        if self.state_dir is None:
+            return asyncssh.generate_private_key("ssh-ed25519")
+        path = self.state_dir / "host_key"
+        if path.exists():
+            return asyncssh.import_private_key(path.read_bytes())
+        key = asyncssh.generate_private_key("ssh-ed25519")
+        _write_private(path, key.export_private_key().decode())
+        return key
 
 
 class _GatewaySSHServer(asyncssh.SSHServer):
@@ -355,7 +473,7 @@ class Gateway:
 
     def __init__(self, config: Config, manager: SessionManager | None = None) -> None:
         self.config = config
-        self.manager = manager or SessionManager()
+        self.manager = manager or SessionManager(config.session_dir or None)
         self._allow_networks = parse_networks(config.gateway_allow_ips)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
@@ -393,7 +511,7 @@ class Gateway:
             self._thread = thread
 
     async def _start_server(self) -> None:
-        host_key = asyncssh.generate_private_key("ssh-ed25519")
+        host_key = self.manager.load_host_key()
         # The gateway is WebSocket-only: clients reach it exclusively through the WS
         # bridge, which connects here over loopback. Bind asyncssh to loopback so it
         # is never directly reachable off-host — the bridge is the only front door.
@@ -498,6 +616,7 @@ class Gateway:
             raise GatewayError(f"unknown session {session_id}")
         private, public = generate_keypair()
         expires = session.authorize_human(public, ttl=self.config.gateway_human_key_ttl)
+        self.manager.save(session)
         advertise_host = self.config.gateway_advertise_host or self.config.host
         return {
             "session_id": session_id,
@@ -535,6 +654,7 @@ class Gateway:
         if session is None:
             raise GatewayError(f"unknown session {session_id}")
         session.console_target = (host, str(port))
+        self.manager.save(session)
         if session.status != "connected" or self._loop is None:
             return False
         future = asyncio.run_coroutine_threadsafe(

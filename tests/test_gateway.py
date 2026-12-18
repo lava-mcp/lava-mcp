@@ -941,3 +941,97 @@ def test_open_console_session_asks_for_personal_visibility(
     out = json.loads(content[0].text)
     assert "SESSION_PRIVATE_KEY_B64" in out["job_environment"]
     assert out["add_to_job"]["step_2_visibility"] == "personal"
+
+
+def test_sessions_survive_a_restart_with_a_state_dir(tmp_path: Any) -> None:
+    mgr = SessionManager(tmp_path)
+    s = mgr.create(device_type="qcs6490", kind="console", owner="alice")
+    s.job_id = 42
+    s.console_target = ("ser2net", "7001")
+    s.authorize_human("ssh-ed25519 AAAAhuman", ttl=60)
+    mgr.save(s)
+    path = tmp_path / f"{s.session_id}.json"
+    # the file holds the session's private key, so it is owner-only
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert tmp_path.stat().st_mode & 0o777 == 0o700
+
+    restored = SessionManager(tmp_path).get(s.session_id)
+    assert restored is not None
+    assert restored.private_key == s.private_key
+    assert restored.public_key == s.public_key
+    assert restored.reverse_port == s.reverse_port
+    assert (restored.kind, restored.owner, restored.job_id) == ("console", "alice", 42)
+    assert restored.console_target == ("ser2net", "7001")
+    assert restored.active_human_keys() == ["ssh-ed25519 AAAAhuman"]
+    # its tunnel has to dial in again before it is usable
+    assert restored.status == "pending"
+
+
+def test_removed_and_expired_sessions_are_not_restored(tmp_path: Any) -> None:
+    mgr = SessionManager(tmp_path)
+    closed = mgr.create()
+    old = mgr.create()
+    mgr.remove(closed.session_id)
+    assert not (tmp_path / f"{closed.session_id}.json").exists()
+    old.created -= 2 * 86400
+    mgr.save(old)
+    (tmp_path / "s-garbage.json").write_text("not json")
+    restored = SessionManager(tmp_path)
+    assert restored.list() == []
+    assert not (tmp_path / f"{old.session_id}.json").exists()
+
+
+def test_new_session_avoids_a_restored_sessions_port(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mgr = SessionManager(tmp_path)
+    s = mgr.create()
+    ports = iter([s.reverse_port, s.reverse_port + 1])
+    monkeypatch.setattr("lava_mcp.gateway.free_port", lambda: next(ports))
+    assert SessionManager(tmp_path).create().reverse_port == s.reverse_port + 1
+
+
+def test_host_key_is_kept_in_the_state_dir(tmp_path: Any) -> None:
+    first = SessionManager(tmp_path).load_host_key()
+    assert (tmp_path / "host_key").stat().st_mode & 0o777 == 0o600
+    again = SessionManager(tmp_path).load_host_key()
+    assert again.export_public_key() == first.export_public_key()
+    # without a state dir it is a fresh key each start
+    assert SessionManager().load_host_key().export_public_key() != (
+        first.export_public_key()
+    )
+
+
+def test_without_a_state_dir_sessions_stay_in_memory(tmp_path: Any) -> None:
+    mgr = SessionManager()
+    mgr.create()
+    assert list(tmp_path.iterdir()) == []
+    assert mgr.state_dir is None
+
+
+def test_restored_session_tunnel_reconnects(tmp_path: Any) -> None:
+    """A tunnel dialling in after a restart is accepted with its old key and port."""
+    port = free_port()
+    before = SessionManager(tmp_path).create()
+    gw = Gateway(
+        Config(url="https://x", gateway_enabled=True, gateway_port=port),
+        manager=SessionManager(tmp_path),
+    )
+    gw.ensure_started()
+
+    async def scenario() -> None:
+        async with asyncssh.connect(
+            "127.0.0.1",
+            port,
+            username=before.session_id,
+            client_keys=[asyncssh.import_private_key(before.private_key)],
+            known_hosts=None,
+        ) as conn:
+            listener = await conn.forward_remote_port(
+                "127.0.0.1", before.reverse_port, "127.0.0.1", 2323
+            )
+            listener.close()
+
+    asyncio.run(scenario())
+    restored = gw.manager.get(before.session_id)
+    assert restored is not None and restored.status == "connected"

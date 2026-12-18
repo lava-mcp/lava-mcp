@@ -58,6 +58,9 @@ job). The **serial console** (`attach_console`) is the same forward to the conso
 - **Per-user session ownership** — a session records the LAVA user who opened it
   (discovered via `whoami`); only the owner may `run`/`attach`/`close` it or see it in
   `list`. Prevents one allowlisted user pivoting into another's board/console.
+- **Saved sessions** — with `LAVA_MCP_SESSION_DIR` set, each session (including its
+  private key and live human keys) and the gateway host key are written to that
+  directory, files mode 0600 in a 0700 directory. Treat the volume as secret.
 - **Device gates** — interactive sessions only run on devices tagged
   `allow-remote-access`; the serial console additionally requires `allow_test_services`
   in the device dict.

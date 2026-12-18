@@ -35,6 +35,7 @@ Powers [board sessions](board-sessions.md) and the [serial console](serial-conso
 | `LAVA_MCP_GATEWAY_ADVERTISE_PORT` | — | (none) | Advertised port, if different. |
 | `LAVA_MCP_GATEWAY_WS_URL` | `--gateway-ws-url` | (empty) | Advertised `wss://host/mcp/gateway-ssh` URL (served on the MCP app, same port as `/mcp`). **Required** for interactive sessions; clients use the `lava-ws-proxy` ProxyCommand (python3 + the `websockets` package), fetched from the MCP. |
 | `LAVA_MCP_GATEWAY_HUMAN_KEY_TTL` | — | `3600` | Lifetime (seconds) of an ephemeral human key from `attach_*`. |
+| `LAVA_MCP_SESSION_DIR` | — | (empty) | Directory where live sessions and the gateway host key are saved, so sessions survive a server restart. Put it on a volume. Empty = in memory only (a restart drops every session). |
 
 ## Access control (all default to open)
 

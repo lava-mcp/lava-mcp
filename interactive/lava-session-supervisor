@@ -46,6 +46,13 @@ DEVICECMD_TIMEOUT = float(os.environ.get("LAVA_DEVICECMD_TIMEOUT", "90"))
 
 _ACK_RE = re.compile(rb"<LAVA_DEVICECMD_ACK (\S+) (\d+)>")
 
+# What ssh prints when the gateway is up but does not know this session: it was
+# closed, or the server restarted without keeping it. A restart that keeps sessions
+# only shows connection errors, so after a few of these the session is gone for good
+# and the tunnel gives up, ending the job instead of holding the board until timeout.
+_AUTH_DENIED = b"Permission denied (publickey"
+AUTH_DENIED_LIMIT = int(os.environ.get("LAVA_GATEWAY_AUTH_DENIED_LIMIT", "3"))
+
 _stdout_lock = threading.Lock()
 
 # one DEVICECMD in flight at a time (the ack only carries <name>, not a request id)
@@ -138,13 +145,37 @@ def _serve(sock: socket.socket) -> None:
         threading.Thread(target=_handle_client, args=(conn,), daemon=True).start()
 
 
+def _auth_denied_count(path: str, offset: int) -> int:
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            return f.read().count(_AUTH_DENIED)
+    except OSError:
+        return 0
+
+
 def run_tunnel(argv: list[str], attempts: int, delay: float) -> int:
     """Keep the reverse tunnel up; exit non-zero if it can't be sustained."""
     os.environ["AUTOSSH_GATETIME"] = "0"
+    # autossh backs off between failed dials up to its poll time (600 s by default);
+    # cap it so a tunnel is back within a minute of the gateway returning
+    os.environ.setdefault("AUTOSSH_POLL", "60")
+    offset = os.path.getsize(AUTOSSH_LOG) if os.path.exists(AUTOSSH_LOG) else 0
     logf = open(AUTOSSH_LOG, "ab", buffering=0)
     for i in range(1, attempts + 1):
         emit(f"lava-mcp: gateway connect attempt {i}/{attempts}\n")
-        subprocess.call(argv, stdout=logf, stderr=logf)
+        proc = subprocess.Popen(argv, stdout=logf, stderr=logf)
+        while True:
+            try:
+                proc.wait(timeout=5)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if _auth_denied_count(AUTOSSH_LOG, offset) >= AUTH_DENIED_LIMIT:
+                proc.terminate()
+                proc.wait()
+                emit("lava-mcp: the gateway no longer knows this session, ending it\n")
+                return 1
         emit(f"lava-mcp: gateway connection exited (attempt {i}), retrying in {delay}s\n")
         time.sleep(delay)
     emit(f"lava-mcp: giving up after {attempts} gateway connect attempts\n")

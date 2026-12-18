@@ -43,6 +43,17 @@ echo "ser2net-proxy: dialing gateway as ${SESSION_ID}" \
 # retries a few times if autossh itself exits. The console relay above keeps running
 # regardless, so local `docker logs` watching still works even if the dial-out is down.
 export AUTOSSH_GATETIME=0
+# cap autossh's backoff between failed dials (600 s by default) at a minute
+export AUTOSSH_POLL="${AUTOSSH_POLL:-60}"
+# autossh/ssh output goes to a log (echoed to docker logs) so it can be watched for
+# "Permission denied (publickey": the gateway is up but no longer knows this session
+# (closed, or the server restarted without keeping it). A restart that keeps sessions
+# only shows connection errors, so a few denials mean the session is gone: stop
+# dialling instead of retrying forever.
+ssh_log=/tmp/lava-autossh.log
+: > "$ssh_log"
+tail -n +1 -F "$ssh_log" >&2 &
+denied_limit="${GATEWAY_AUTH_DENIED_LIMIT:-3}"
 attempt=0
 max_attempts="${GATEWAY_CONNECT_ATTEMPTS:-10}"
 while [ "$attempt" -lt "$max_attempts" ]; do
@@ -57,10 +68,23 @@ while [ "$attempt" -lt "$max_attempts" ]; do
     -i /root/.ssh/session_key \
     -R "127.0.0.1:${REVERSE_PORT}:localhost:${CONSOLE_LISTEN_PORT}" \
     "$@" \
-    "${SESSION_ID}@${GATEWAY_HOST}"
+    "${SESSION_ID}@${GATEWAY_HOST}" >>"$ssh_log" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 5
+    if [ "$(grep -c 'Permission denied (publickey' "$ssh_log")" -ge "$denied_limit" ]; then
+      kill "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null || true
+      echo "ser2net-proxy: the gateway no longer knows this session, stopping the dial-out" >&2
+      attempt="$max_attempts"
+      break
+    fi
+  done
+  wait "$pid" 2>/dev/null || true
+  [ "$attempt" -lt "$max_attempts" ] || break
   echo "ser2net-proxy: gateway connection exited (attempt ${attempt}), retrying in 5s"
   sleep 5
 done
-echo "ser2net-proxy: giving up after ${max_attempts} gateway connect attempts" >&2
+echo "ser2net-proxy: giving up on the gateway dial-out" >&2
 # keep the relay-only container alive so the console can still be watched via docker logs
 wait

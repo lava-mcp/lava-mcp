@@ -125,6 +125,9 @@ class Config:
     remote_access_tag: str = "allow-remote-access"
     # how long an ephemeral human access key (from attach_*) stays valid, in seconds
     gateway_human_key_ttl: float = 3600.0
+    # Where board/console sessions (and the gateway host key) are saved, so live
+    # sessions survive a restart. Empty -> kept in memory only, lost on restart.
+    session_dir: str = ""
     # interactive session assets (container image + test definition location).
     # Override via LAVA_MCP_INTERACTIVE_* if you host the image/repo elsewhere.
     interactive_image: str = "ghcr.io/lava-mcp/lava-mcp/interactive:latest"
@@ -256,6 +259,7 @@ class Config:
             ),
             bug_reports_enabled=_env_bool("LAVA_MCP_BUG_REPORTS_ENABLED", True),
             bug_report_dir=os.environ.get("LAVA_MCP_BUG_REPORT_DIR", ""),
+            session_dir=os.environ.get("LAVA_MCP_SESSION_DIR", ""),
             bug_report_max_bytes=int(
                 os.environ.get("LAVA_MCP_BUG_REPORT_MAX_BYTES", str(8 * 1024))
             ),
