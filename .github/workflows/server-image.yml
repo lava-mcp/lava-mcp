@@ -5,14 +5,10 @@ name: server image
 # pull this image; see the root Dockerfile.
 
 on:
+  # Every master push, not just server changes: jobs are pinned to the server's build
+  # commit, so a server image must exist at each commit (see LAVA_MCP_BUILD_COMMIT).
   push:
     branches: [master]
-    paths:
-      - lava_mcp/**
-      - pyproject.toml
-      - README.md
-      - Dockerfile
-      - .github/workflows/server-image.yml
   pull_request:
     paths:
       - lava_mcp/**
