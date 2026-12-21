@@ -412,3 +412,65 @@ def test_job_records_drop_token(client: LavaClient) -> None:
     assert "token" not in listed and listed["id"] == 7
     fetched = client.get_job(7)
     assert "token" not in fetched and fetched["state"] == "Finished"
+
+
+@responses.activate
+def test_log_count_uses_the_count_endpoint(client: LavaClient) -> None:
+    responses.get(BASE + "jobs/7/logs/count/", json={"lines": 42})
+    assert client.get_job_log_count(7) == 42
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_log_count_probes_without_the_count_endpoint(client: LavaClient) -> None:
+    lines = 37
+
+    def logs(request):
+        start = int(request.params["start"])
+        return (200, {}, "- line\n") if start < lines else (404, {}, "")
+
+    responses.get(BASE + "jobs/7/logs/count/", status=404)
+    responses.get(BASE + "jobs/7/", json={"id": 7, "state": "Running"})
+    responses.add_callback(responses.GET, BASE + "jobs/7/logs/", callback=logs)
+    assert client.get_job_log_count(7) == lines
+
+
+@responses.activate
+def test_log_count_of_an_unknown_job_raises(client: LavaClient) -> None:
+    responses.get(BASE + "jobs/7/logs/count/", status=404)
+    responses.get(BASE + "jobs/7/", status=404)
+    with pytest.raises(LavaError):
+        client.get_job_log_count(7)
+
+
+@responses.activate
+def test_tail_reads_the_last_lines(client: LavaClient) -> None:
+    responses.get(BASE + "jobs/7/logs/count/", json={"lines": 100})
+    responses.get(BASE + "jobs/7/logs/", body="tail")
+    assert client.get_job_tail(7, 10) == "tail"
+    assert responses.calls[-1].request.params == {"start": "90", "end": "100"}
+
+
+@responses.activate
+def test_configuration_from_the_endpoint(client: LavaClient) -> None:
+    conf = {"definition": "d", "device": "x", "dispatcher": None, "env": "e"}
+    responses.get(BASE + "jobs/7/configuration/", json={**conf, "env_dut": None})
+    assert client.get_job_configuration(7)["device"] == "x"
+
+
+@responses.activate
+def test_configuration_falls_back_to_the_definition(client: LavaClient) -> None:
+    responses.get(BASE + "jobs/7/configuration/", status=404)
+    responses.get(
+        BASE + "jobs/7/", json={"id": 7, "state": "Finished", "definition": "d"}
+    )
+    out = client.get_job_configuration(7)
+    assert out["definition"] == "d" and out["device"] is None and "note" in out
+
+
+@responses.activate
+def test_configuration_of_a_queued_job_raises(client: LavaClient) -> None:
+    responses.get(BASE + "jobs/7/configuration/", status=404)
+    responses.get(BASE + "jobs/7/", json={"id": 7, "state": "Submitted"})
+    with pytest.raises(LavaError, match="not started"):
+        client.get_job_configuration(7)
