@@ -137,15 +137,18 @@ board that won't boot. (For the board's own console, use `attach_console`.)
 
 It mints a short-lived keypair, authorises it **both** at the gateway (for the tunnel)
 and inside the board container (appended to its `authorized_keys` over the existing
-session), and returns a **`connect_script`**: a self-contained Python script that embeds
-the key and opens the shell in one step. Save it and run it:
+session). The key never appears in the tool result. Instead the reply gives a
+`fetch_command` that downloads a self-contained connect script, which holds the key and
+opens the shell in one step, from a one-time URL:
 
 ```sh
-# save the attach_shell `connect_script` to the given filename, then:
+(umask 077 && curl -fsS -o lava-connect-<id>.py 'https://<host>/mcp/connect/<ticket>')
 python3 lava-connect-<id>.py        # opens the board shell
 ```
 
-The script embeds an ephemeral private key — treat it as secret and delete it when done.
+Each `/mcp/connect/<ticket>` URL serves its file once and expires after 5 minutes, so a
+URL left in a transcript or log is useless. Call `attach_shell` again for fresh ones.
+The script holds an ephemeral private key: don't print it, and delete it when done.
 It needs only `python3`, the `websockets` package (Debian/Ubuntu: `apt install
 python3-websockets`; anywhere: `pip install websockets`), and `ssh`. Internally it dials
 the gateway over `wss://.../mcp/gateway-ssh` using itself as the `ProxyCommand` (a
@@ -157,7 +160,7 @@ forwards but offers no shell of its own, and the container's key is never disclo
 `attach_shell`/`attach_console` support two connection styles, and the tool reply spells
 out both so an agent can pick:
 
-- **(A) One-step script — `connect_script`.** Easiest, and the default for an agent that
+- **(A) One-step script — `fetch_command`, then `connect_command`.** Easiest, and the default for an agent that
   just wants a shell/console. It embeds the ephemeral key *and* the stdio↔wss relay (it
   is its own `ProxyCommand`), so `python3 <file>` connects in one step with nothing else
   to fetch. Use this unless you already drive `ssh` yourself.
@@ -166,9 +169,9 @@ out both so an agent can pick:
   `ProxyCommand=websocat`). `lava-ws-proxy` is a **drop-in replacement for websocat** — a
   dependency-light Python relay you use exactly where websocat went:
   `python3 lava-ws-proxy <wss-url>` in place of `websocat -b <wss-url>` (same final URL
-  argument, same role). Fetch it from the `ws_proxy` block's URL and pair it with the
-  returned `private_key` + `ssh_config`/`ssh_W_command`, which already name it as the
-  `ProxyCommand`:
+  argument, same role). Fetch it from the `ws_proxy` block's URL, fetch the key with
+  `key_fetch_command`, and use the returned `ssh_config`/`ssh_W_command`, which already
+  name it as the `ProxyCommand`:
 
 ```sh
 curl -o lava-ws-proxy https://<host>/mcp/gateway-proxy
@@ -177,7 +180,7 @@ ssh -F lava-shell-<id>.conf board-<id>   # ssh_config's ProxyCommand runs lava-w
 
 Both styles need only `python3`, the `websockets` package (Debian/Ubuntu: `apt install
 python3-websockets`; anywhere: `pip install websockets`), and `ssh`. (A) carries the key
-inside the script; (B) uses the returned `private_key`. The baked `lava-ws-proxy` copy
+inside the script; (B) uses the key file `key_fetch_command` downloads. The baked `lava-ws-proxy` copy
 runs inside the job containers; the server serves the generic script at
 **`<mcp>/gateway-proxy`**. The single source for the script is
 [`lava_mcp/wsproxy.py`](../lava_mcp/wsproxy.py).
@@ -191,9 +194,10 @@ sequenceDiagram
     Human->>MCP: attach_shell(session_id)
     Note over MCP: mint ephemeral human key,<br/>authorise it at the gateway AND in the container
     MCP->>Board: append human key to authorized_keys<br/>(over the session)
-    MCP-->>Human: connect_script (embeds key) + ssh_config (ProxyJump)
+    MCP-->>Human: fetch_command (one-time URL) + ssh_config (ProxyJump)
+    Human->>MCP: GET /mcp/connect/<ticket> (script with the key, served once)
 
-    Human->>MCP: python3 connect_script (wss via lava-ws-proxy, human key)
+    Human->>MCP: python3 connect script (wss via lava-ws-proxy, human key)
     Note over MCP: human role — allow direct-tcpip to<br/>127.0.0.1:reverse_port only
     MCP->>Board: tunnel to the container sshd
     Human->>Board: authenticate as root (human key) → PTY
@@ -208,8 +212,8 @@ sequenceDiagram
 
 Human keys expire (`LAVA_MCP_GATEWAY_HUMAN_KEY_TTL`, default 1h) and are revoked on
 `close_board_session`. Your source IP must be inside `LAVA_MCP_GATEWAY_ALLOW_IPS` if set.
-The returned `private_key` must be saved with `chmod 600` — ssh refuses a looser key
-file.
+The fetch commands download under `umask 077`, so the key file is already private, as
+ssh requires.
 
 ## Driving a session by hand (no agent)
 

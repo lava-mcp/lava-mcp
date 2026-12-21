@@ -33,6 +33,12 @@ human `ssh -J`'s through the gateway into the **container's own sshd** for the P
 gateway never bridges a shell itself; the container is ephemeral (destroyed with the
 job). The **serial console** (`attach_console`) is the same forward to the console relay.
 
+The human's ephemeral key is never put in a tool result, where it would end up in
+agent transcripts and logs. The attach tools return one-time `/mcp/connect/<ticket>`
+URLs instead (`lava_mcp/tickets.py`): each serves its file once, an unused one expires
+after 5 minutes, and the ticket is 32 random bytes. Tickets are held in memory only, so
+a restart drops them.
+
 ## Enforced controls (and where)
 
 - **Loopback-only reverse tunnel** — `_GatewaySSHServer.server_requested` refuses any

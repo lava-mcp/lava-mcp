@@ -57,9 +57,9 @@ Flow:
    log and the sentinel, so the server passes the sentinel on from the job log. Then
    call `attach_console(session_id)`; `console_wired: false` means the proxy has not
    been reached yet, so the console would carry nothing. It offers **two ways** to attach (the reply explains
-   both): (A) a one-step `connect_script` — `python3 <file>` opens the console, wrap with
-   `socat` for a raw PTY; or (B) a websocat-style path — `ssh_W_command` + `private_key`
-   using the `lava-ws-proxy` `ProxyCommand` (a drop-in for `websocat`, fetched from the
+   both): (A) a one-step script — `fetch_command` downloads it from a one-time URL and
+   `python3 <file>` opens the console, wrap with `socat` for a raw PTY; or (B) a
+   websocat-style path — `ssh_W_command` with the key from `key_fetch_command`, using the `lava-ws-proxy` `ProxyCommand` (a drop-in for `websocat`, fetched from the
    `ws_proxy` URL). Either tunnels to the gateway over `wss://.../mcp/gateway-ssh` — you
    get the live UART, bridged through the gateway on a loopback-only port. See
    [board-sessions.md](board-sessions.md#two-ways-to-connect-and-the-websocat-drop-in).

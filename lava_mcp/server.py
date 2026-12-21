@@ -32,6 +32,7 @@ from .config import Config, server_version
 from .gateway import Gateway, GatewayError
 from .jobs import build_downloads_action, build_interactive_job, download_label
 from .source import LavaSourceMirror, RemoteLavaDocs
+from .tickets import TicketStore
 from .wsproxy import PROXY_SCRIPT, build_connect_script
 
 logger = logging.getLogger("lava_mcp")
@@ -241,8 +242,10 @@ shown) so you can reference one by name in a header. When you DO download inside
 container yourself and $HTTP_CACHE is set (a URL template containing %s), fetch through
 it — that is the lab's cache (kisscache) and it speeds up repeat/large downloads.
 
-Handing out an SSH key (attach_shell/attach_console): the returned private_key must
-be saved to a file with `chmod 600` — ssh refuses a key file with looser permissions.
+Connecting to a session (attach_shell/attach_console): the result never contains the
+ssh key. Run its `fetch_command` in a shell: it downloads the connect script (which
+holds a short-lived key) to a file only you can read, once, from a URL that works
+for a few minutes. Do not print or paste the file's contents.
 
 Hit a bug? If this server offers report_bug, use it to file a short, TEXT-ONLY report
 about a defect, a wrong/confusing tool result, a gap in these instructions, or LAVA
@@ -306,6 +309,19 @@ def gateway_proxy_url(ws_url: str) -> str:
     if url.endswith("/gateway-ssh"):
         url = url[: -len("/gateway-ssh")] + "/gateway-proxy"
     return url
+
+
+def connect_file_url(ws_url: str, ticket: str) -> str:
+    """The one-time URL a ticket's file is served at, next to the gateway proxy."""
+    base = gateway_proxy_url(ws_url)
+    if base.endswith("/gateway-proxy"):
+        base = base[: -len("/gateway-proxy")]
+    return f"{base}/connect/{ticket}"
+
+
+def fetch_command(url: str, filename: str) -> str:
+    """A shell command that downloads url to filename, readable by its owner only."""
+    return f"(umask 077 && curl -fsS -o {filename} '{url}')"
 
 
 def ws_proxy_hint(ws_url: str) -> dict[str, str]:
@@ -1091,6 +1107,7 @@ def build_server(config: Config) -> MCPServer:
     gateway is enabled (hosted mode).
     """
     gateway = Gateway(config) if config.gateway_enabled else None
+    connect_tickets = TicketStore()
 
     if gateway is not None and not config.gateway_allow_ips:
         # The gateway still requires a valid per-session key, but with no source-IP
@@ -1186,8 +1203,31 @@ def build_server(config: Config) -> MCPServer:
         mcp._custom_starlette_routes.append(
             Route(proxy_path, _gateway_proxy_endpoint, methods=["GET"])
         )
+
+        # attach_shell/attach_console hand their key-bearing files out through
+        # one-time tickets, so the key never appears in a tool result.
+        async def _connect_file_endpoint(request: Any) -> Any:
+            """Serve a ticket's file once; 404 if the ticket is unknown, used or expired."""
+            found = connect_tickets.redeem(request.path_params["ticket"])
+            if found is None:
+                return PlainTextResponse("no such ticket\n", status_code=404)
+            content, filename = found
+            return PlainTextResponse(
+                content,
+                headers={
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "Cache-Control": "no-store",
+                },
+            )
+
+        mcp._custom_starlette_routes.append(
+            Route(
+                MCP_PATH + "/connect/{ticket}", _connect_file_endpoint, methods=["GET"]
+            )
+        )
         # exposed for tests/introspection; the tools capture `gateway` via closure
         mcp._lava_gateway = gateway  # type: ignore[attr-defined]
+        mcp._lava_connect_tickets = connect_tickets  # type: ignore[attr-defined]
 
     artifacts: ArtifactStore | None = None
     if config.artifacts_enabled:
@@ -2017,32 +2057,37 @@ def build_server(config: Config) -> MCPServer:
                 reverse_port=info["reverse_port"],
                 container_user=session.container_user,
             )
+            script_file = f"lava-connect-{session_id}.py"
+            script_url = connect_file_url(
+                info["gateway_ws_url"],
+                connect_tickets.issue(connect_script, script_file),
+            )
+            key_url = connect_file_url(
+                info["gateway_ws_url"],
+                connect_tickets.issue(info["private_key"], key_file),
+            )
             return {
                 "session_id": session_id,
                 "expires_in": info["expires_in"],
-                "connect_script": connect_script,
-                "connect_script_filename": f"lava-connect-{session_id}.py",
+                "connect_script_filename": script_file,
+                "fetch_command": fetch_command(script_url, script_file),
+                "connect_command": f"python3 {script_file}",
                 "note": (
-                    "TWO WAYS to connect — pick one.\n"
-                    "(A) ONE-STEP SCRIPT (easiest; use this unless you already drive "
-                    "ssh yourself): save connect_script to connect_script_filename and "
-                    "run `python3 <file>`. It embeds your ephemeral key AND the wss "
-                    "relay (it is its own ProxyCommand) and opens the board shell in one "
-                    "step — nothing else to fetch. Treat the file as secret (it holds "
-                    "the key); delete it when done.\n"
-                    "(B) websocat-style ProxyCommand (for an existing ssh pipeline, e.g. "
-                    "your own ssh invocation or a script that used `ProxyCommand="
-                    "websocat`): fetch lava-ws-proxy from ws_proxy.url — it is a DROP-IN "
-                    "replacement for websocat (`python3 lava-ws-proxy <wss-url>` where "
-                    "you had `websocat -b <wss-url>`). Then use ssh_config + private_key "
-                    "(`ssh -F <conf> board-<id>`); the ProxyCommand is already wired to "
-                    "lava-ws-proxy.\n"
+                    "TWO WAYS to connect — pick one. The ssh key is never in this "
+                    "result: each URL below serves its file ONCE and expires in "
+                    f"{int(connect_tickets.ttl)} s, so fetch it straight away, and "
+                    "do not print the file. Call attach_shell again for fresh ones.\n"
+                    "(A) ONE-STEP SCRIPT (easiest): run fetch_command, then "
+                    "connect_command. The script holds your ephemeral key and the wss "
+                    "relay and opens the board shell. Delete it when done.\n"
+                    "(B) your own ssh: run key_fetch_command, fetch lava-ws-proxy from "
+                    "ws_proxy.url (a drop-in for `websocat -b <wss-url>`), save "
+                    "ssh_config and run ssh_command.\n"
                     "BOTH need python3, the websockets package (apt install "
-                    "python3-websockets, or pip install websockets) and ssh. (A) embeds "
-                    "the key; (B) uses private_key. Your source IP must be inside "
-                    "LAVA_MCP_GATEWAY_ALLOW_IPS if set."
+                    "python3-websockets, or pip install websockets), curl and ssh. "
+                    "Your source IP must be inside LAVA_MCP_GATEWAY_ALLOW_IPS if set."
                 ),
-                "private_key": info["private_key"],
+                "key_fetch_command": fetch_command(key_url, key_file),
                 "ssh_config": config_text,
                 "ssh_command": f"ssh -F {conf_file} board-{session_id}",
                 "ws_proxy": ws_proxy_hint(info["gateway_ws_url"]),
@@ -2333,39 +2378,42 @@ def build_server(config: Config) -> MCPServer:
                 reverse_port=info["reverse_port"],
                 gateway_host=info["gateway_host"],
             )
+            script_file = f"lava-console-{session_id}.py"
+            script_url = connect_file_url(
+                info["gateway_ws_url"],
+                connect_tickets.issue(connect_script, script_file),
+            )
+            key_url = connect_file_url(
+                info["gateway_ws_url"],
+                connect_tickets.issue(info["private_key"], key_file),
+            )
             note = (
-                "TWO WAYS to attach — pick one.\n"
-                "(A) ONE-STEP SCRIPT (easiest; use this unless you already drive ssh "
-                "yourself): save connect_script to connect_script_filename and run "
-                "`python3 <file>`. It embeds your ephemeral key AND the wss relay (it is "
-                "its own ProxyCommand) and opens the serial console — nothing else to "
-                "fetch. For a raw tty wrap it: `socat -,raw,echo=0,escape=0x1d "
-                "'EXEC:python3 <file>,pty'`. Treat the file as secret; delete when "
+                "TWO WAYS to attach — pick one. The ssh key is never in this result: "
+                "each URL below serves its file ONCE and expires in "
+                f"{int(connect_tickets.ttl)} s, so fetch it straight away, and do not "
+                "print the file. Call attach_console again for fresh ones.\n"
+                "(A) ONE-STEP SCRIPT (easiest): run fetch_command, then "
+                "connect_command. The script holds your ephemeral key and the wss "
+                "relay and opens the serial console. For a raw tty wrap it: `socat "
+                "-,raw,echo=0,escape=0x1d 'EXEC:python3 <file>,pty'`. Delete it when "
                 "done.\n"
-                "(B) websocat-style ProxyCommand (for an existing ssh pipeline, e.g. "
-                "wrapping ssh under socat yourself, or a script that used `ProxyCommand="
-                "websocat`): fetch lava-ws-proxy from ws_proxy.url — it is a DROP-IN "
-                "replacement for websocat (`python3 lava-ws-proxy <wss-url>` where you "
-                "had `websocat -b <wss-url>`). Then run ssh_W_command (or the raw_console "
-                "socat wrapper) with private_key saved chmod 600; its ProxyCommand "
-                "already invokes lava-ws-proxy.\n"
+                "(B) your own ssh: run key_fetch_command, fetch lava-ws-proxy from "
+                "ws_proxy.url (a drop-in for `websocat -b <wss-url>`), then run "
+                "ssh_W_command or the raw_console wrapper.\n"
                 "BOTH need python3, the websockets package (apt install "
-                "python3-websockets, or pip install websockets) and ssh. (A) embeds the "
-                "key; (B) uses private_key. Console is read-only until the job emits "
-                "console-ready; source IP must be inside LAVA_MCP_GATEWAY_ALLOW_IPS if "
-                "set."
+                "python3-websockets, or pip install websockets), curl and ssh. Console "
+                "is read-only until the job emits console-ready; source IP must be "
+                "inside LAVA_MCP_GATEWAY_ALLOW_IPS if set."
             )
             return {
                 "session_id": session_id,
-                "connect_script": connect_script,
-                "connect_script_filename": f"lava-console-{session_id}.py",
+                "connect_script_filename": script_file,
+                "fetch_command": fetch_command(script_url, script_file),
+                "connect_command": f"python3 {script_file}",
                 "note": note,
-                "private_key": info["private_key"],
+                "key_fetch_command": fetch_command(key_url, key_file),
                 "ssh_W_command": ssh,
-                "raw_console": (
-                    f"# save private_key to {key_file} (chmod 600), then for a raw "
-                    f"console:\nsocat -,raw,echo=0,escape=0x1d 'EXEC:{ssh},pty'"
-                ),
+                "raw_console": f"socat -,raw,echo=0,escape=0x1d 'EXEC:{ssh},pty'",
                 "ws_proxy": ws_proxy_hint(info["gateway_ws_url"]),
                 "console_wired": wired,
                 **(

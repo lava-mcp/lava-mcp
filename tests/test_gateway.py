@@ -1266,3 +1266,38 @@ def test_open_console_session_pins_the_proxy(monkeypatch: pytest.MonkeyPatch) ->
     assert out["job_environment"]["SER2NET_PROXY_TAG"] == "sha-abc123"
     action = yaml.safe_load(out["add_to_job"]["step_1_services_action"])
     assert action[0]["test"]["services"][0]["revision"] == "abc123"
+
+
+@responses.activate
+def test_attach_console_keeps_the_key_out_of_the_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from starlette.testclient import TestClient
+
+    from lava_mcp.server import build_http_app
+
+    server, (session, _) = _console_attach_server(monkeypatch)
+    session.job_id, session.console_target = 77, ("ser2net", "7002")
+    content = asyncio.run(
+        server.call_tool("attach_console", {"session_id": session.session_id})
+    )
+    text = content.content[0].text
+    assert "PRIVATE KEY" not in text and "PRIVATE_KEY_B64" not in text
+    out = json.loads(text)
+    assert "private_key" not in out and "connect_script" not in out
+    script_url = out["fetch_command"].split("'")[1]
+    key_url = out["key_fetch_command"].split("'")[1]
+    assert script_url.startswith("https://gw.example.com/connect/")
+    assert "umask 077" in out["fetch_command"]
+
+    app = build_http_app(server, Config(url="https://lava.example", host="0.0.0.0"))
+    with TestClient(app) as http:
+        script_path = "/mcp/connect/" + script_url.rsplit("/", 1)[1]
+        first = http.get(script_path)
+        assert first.status_code == 200
+        assert "PRIVATE_KEY_B64" in first.text
+        assert first.headers["cache-control"] == "no-store"
+        # one download only
+        assert http.get(script_path).status_code == 404
+        key = http.get("/mcp/connect/" + key_url.rsplit("/", 1)[1])
+        assert "PRIVATE KEY" in key.text
