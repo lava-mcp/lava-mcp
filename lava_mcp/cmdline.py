@@ -41,7 +41,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--token", help="LAVA API token (default: $LAVA_TOKEN)", default=None
     )
     parser.add_argument(
-        "--api-version", default=None, help="REST API version (default: v0.3)"
+        "--api-version", default=None, help="REST API version (default: v0.2)"
     )
     parser.add_argument(
         "--read-only",

@@ -879,7 +879,7 @@ def _close_session_server(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     session = gw.manager.create(kind="board")
     session.job_id = 42
     responses.get(
-        "https://lava.example/api/v0.3/system/whoami/", json={"user": "alice"}
+        "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
     )
     return server, session
 
@@ -900,7 +900,7 @@ def test_close_board_session_keeps_session_when_cancel_fails(
     server, session = _close_session_server(monkeypatch)
     for method in (responses.GET, responses.POST):
         responses.add(
-            method, "https://lava.example/api/v0.3/jobs/42/cancel/", status=405
+            method, "https://lava.example/api/v0.2/jobs/42/cancel/", status=405
         )
     out = _call_close(server, session.session_id)
     assert out["closed"] is False
@@ -916,7 +916,7 @@ def test_close_board_session_cancels_then_removes(
     for method in (responses.GET, responses.POST):
         responses.add(
             method,
-            "https://lava.example/api/v0.3/jobs/42/cancel/",
+            "https://lava.example/api/v0.2/jobs/42/cancel/",
             json={"message": "Job cancel signal sent."},
         )
     out = _call_close(server, session.session_id)
@@ -939,7 +939,7 @@ def test_open_console_session_asks_for_personal_visibility(
     )
     monkeypatch.setattr(server._lava_gateway, "ensure_started", lambda: None)
     responses.get(
-        "https://lava.example/api/v0.3/system/whoami/", json={"user": "alice"}
+        "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
     )
     content = asyncio.run(server.call_tool("open_console_session", {}))
     out = json.loads(content[0].text)
@@ -1067,7 +1067,7 @@ def test_list_board_sessions_drops_sessions_whose_job_finished(
     unknown.owner, unknown.job_id = "alice", 44
     other = gw.manager.create(kind="board")
     other.owner, other.job_id = "bob", 45
-    api = "https://lava.example/api/v0.3/jobs"
+    api = "https://lava.example/api/v0.2/jobs"
     responses.get(f"{api}/42/", json={"id": 42, "state": "Finished"})
     responses.get(f"{api}/43/", json={"id": 43, "state": "Running"})
     responses.get(f"{api}/44/", status=404)
@@ -1098,7 +1098,7 @@ def _console_attach_server(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     )
     session = gw.manager.create(kind="console", owner="alice")
     responses.get(
-        "https://lava.example/api/v0.3/system/whoami/", json={"user": "alice"}
+        "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
     )
     return server, (session, pushed)
 
@@ -1110,7 +1110,7 @@ def test_attach_console_finds_the_job_by_session_id(
     # Called without job_id, attach_console must still wire the proxy to the board
     # its job landed on, not hand out a console that carries nothing.
     server, (session, pushed) = _console_attach_server(monkeypatch)
-    api = "https://lava.example/api/v0.3"
+    api = "https://lava.example/api/v0.2"
     responses.get(f"{api}/jobs/", json={"count": 1, "results": [{"id": 77}]})
     responses.get(f"{api}/jobs/77/", json={"id": 77, "actual_device": "hawi-05"})
     responses.get(
@@ -1135,7 +1135,7 @@ def test_attach_console_says_when_the_console_is_not_wired(
 ) -> None:
     server, (session, pushed) = _console_attach_server(monkeypatch)
     responses.get(
-        "https://lava.example/api/v0.3/jobs/", json={"count": 0, "results": []}
+        "https://lava.example/api/v0.2/jobs/", json={"count": 0, "results": []}
     )
     content = asyncio.run(
         server.call_tool("attach_console", {"session_id": session.session_id})
@@ -1168,7 +1168,7 @@ def test_check_console_ready_wires_before_the_log_exists(
 ) -> None:
     # Right after submit the job has no log yet; the call must still wire the proxy.
     server, (session, pushed) = _console_attach_server(monkeypatch)
-    api = "https://lava.example/api/v0.3"
+    api = "https://lava.example/api/v0.2"
     responses.get(f"{api}/jobs/77/logs/", status=404)
     responses.get(f"{api}/jobs/77/", json={"id": 77, "actual_device": "hawi-05"})
     responses.get(
@@ -1196,7 +1196,7 @@ def test_check_console_ready_marks_the_console_writable(
     # passes on what the job log shows.
     server, (session, pushed) = _console_attach_server(monkeypatch)
     session.job_id, session.console_target = 77, ("ser2net", "7002")
-    api = "https://lava.example/api/v0.3"
+    api = "https://lava.example/api/v0.2"
     responses.get(
         f"{api}/jobs/77/logs/",
         body='- {"lvl": "target", "msg": "LAVA_MCP_CONSOLE_WRITABLE"}\n',
@@ -1256,7 +1256,7 @@ def test_open_console_session_pins_the_proxy(monkeypatch: pytest.MonkeyPatch) ->
     )
     monkeypatch.setattr(server._lava_gateway, "ensure_started", lambda: None)
     responses.get(
-        "https://lava.example/api/v0.3/system/whoami/", json={"user": "alice"}
+        "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
     )
     content = asyncio.run(server.call_tool("open_console_session", {}))
     out = json.loads(content[0].text)

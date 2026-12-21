@@ -10,6 +10,7 @@ from lava_mcp.client import (
     device_dict_allows_test_services,
     ser2net_endpoint,
 )
+from lava_mcp import client as client_module
 from lava_mcp.config import Config
 
 
@@ -75,7 +76,7 @@ def test_client_from_requires_a_url() -> None:
         client_from(Config(url=""), {})
 
 
-BASE = "https://lava.example.com/api/v0.3/"
+BASE = "https://lava.example.com/api/v0.2/"
 
 
 @pytest.fixture
@@ -237,12 +238,116 @@ def test_http_error_raises_lavaerror(client: LavaClient) -> None:
     assert "404" in str(exc.value)
 
 
+@pytest.fixture(autouse=True)
+def _fresh_dashboard_modes() -> None:
+    client_module._DASHBOARD_MODES.clear()
+
+
+def _mode(summary: int) -> None:
+    responses.get(BASE + "devicetypes/summary/", json=[], status=summary)
+
+
 @responses.activate
 def test_anonymous_dashboard_no_auth_header() -> None:
     client = LavaClient(Config(url="https://lava.example.com"))  # no token
-    responses.get(BASE + "dashboard/queue/", json={"count": 0, "results": []})
+    _mode(404)
+    responses.get(BASE + "jobs/", json={"count": 0, "results": []})
     client.dashboard_queue()
-    assert "Authorization" not in responses.calls[0].request.headers
+    assert all("Authorization" not in c.request.headers for c in responses.calls)
+
+
+@responses.activate
+def test_dashboards_use_v02_where_the_summary_exists(client: LavaClient) -> None:
+    _mode(200)
+    summary = [{"name": "qemu", "running_jobs": 1, "queued_jobs": 2}]
+    responses.replace(responses.GET, BASE + "devicetypes/summary/", json=summary)
+    responses.get(
+        BASE + "jobs/",
+        json={
+            "count": 2,
+            "results": [
+                {"id": 7, "priority": 100, "state": "Submitted", "definition": "x"},
+                {"id": 5, "priority": 50, "state": "Submitted"},
+            ],
+        },
+    )
+    responses.get(
+        BASE + "devices/",
+        json={
+            "count": 2,
+            "next": None,
+            "results": [
+                {"hostname": "a", "health": "Good", "device_type": "qemu"},
+                {"hostname": "b", "health": "Retired", "device_type": "qemu"},
+            ],
+        },
+    )
+    assert client.dashboard_running() == summary
+    queue = client.dashboard_queue()
+    assert queue["count"] == 2
+    assert [(j["id"], j["queue_position"]) for j in queue["results"]] == [
+        (7, 1),
+        (5, 2),
+    ]
+    assert "definition" not in queue["results"][0]
+    jobs_call = next(c for c in responses.calls if "/jobs/" in c.request.url)
+    assert jobs_call.request.params["ordering"] == "-priority,submit_time"
+    assert jobs_call.request.params["state"] == "Submitted"
+    health = client.dashboard_lab_health()
+    assert [d["hostname"] for d in health] == ["a"]
+    assert not any("/v0.3/" in c.request.url for c in responses.calls)
+
+
+@responses.activate
+def test_dashboard_mode_is_probed_once(client: LavaClient) -> None:
+    _mode(404)
+    responses.get(BASE + "devices/", json={"count": 0, "next": None, "results": []})
+    client.dashboard_lab_health()
+    client.dashboard_lab_health()
+    probes = [c for c in responses.calls if "summary" in c.request.url]
+    assert len(probes) == 1
+    assert not any("/v0.3/" in c.request.url for c in responses.calls)
+
+
+@responses.activate
+def test_running_is_counted_from_listings_on_stock_lava(client: LavaClient) -> None:
+    _mode(404)
+    responses.get(
+        BASE + "devicetypes/",
+        json={
+            "count": 2,
+            "next": None,
+            "results": [{"name": "qemu"}, {"name": "hidden", "display": False}],
+        },
+    )
+    responses.get(
+        BASE + "devices/",
+        json={
+            "count": 3,
+            "next": None,
+            "results": [
+                {"hostname": "a", "device_type": "qemu", "state": "Running"},
+                {"hostname": "b", "device_type": "qemu", "state": "Reserved"},
+                {"hostname": "c", "device_type": "hidden", "state": "Running"},
+            ],
+        },
+    )
+    responses.get(
+        BASE + "jobs/",
+        json={
+            "count": 1,
+            "next": None,
+            "results": [{"id": 1, "requested_device_type": "qemu"}],
+        },
+    )
+    assert client.dashboard_running() == [
+        {
+            "name": "qemu",
+            "running_jobs": 1,
+            "running_devices": 1,
+            "reserved_devices": 1,
+        }
+    ]
 
 
 @responses.activate

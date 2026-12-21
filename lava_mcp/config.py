@@ -65,7 +65,7 @@ class Config:
 
     url: str = ""
     token: str | None = None
-    api_version: str = "v0.3"
+    api_version: str = "v0.2"
     read_only: bool = False
     timeout: float = 30.0
     # where the deployed LAVA's source lives, so an agent can read the exact code
@@ -204,7 +204,7 @@ class Config:
         return cls(
             url=url,
             token=os.environ.get("LAVA_TOKEN"),
-            api_version=os.environ.get("LAVA_API_VERSION", "v0.3"),
+            api_version=os.environ.get("LAVA_API_VERSION", "v0.2"),
             lava_source_repo=os.environ.get("LAVA_SOURCE_REPO", ""),
             lava_source_ref=os.environ.get("LAVA_SOURCE_REF", ""),
             lava_source_dir=os.environ.get("LAVA_SOURCE_DIR", ""),
