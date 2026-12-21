@@ -10,6 +10,7 @@ See [`.env.example`](../.env.example) for a commented starting point.
 |---|---|---|---|
 | `LAVA_URL` | `--url` | (empty) | LAVA base URL. Pins the server to one instance; empty = multi-tenant (clients send `X-Lava-Url`). stdio fallback. |
 | `LAVA_TOKEN` | `--token` | (none) | API token; stdio fallback (HTTP clients send `X-Lava-Token`). |
+| `LAVA_IDENTITY` | `--identity`, `-i` | (none) | A lavacli identity from `$XDG_CONFIG_HOME/lavacli.yaml` (default `~/.config/lavacli.yaml`) supplying the URL and token. With no URL set, stdio tries `default`. An explicit `--url`/`--token` wins, and the identity's token is only used for its own instance. |
 | `LAVA_API_VERSION` | `--api-version` | `v0.2` | REST version. The queue, running and lab-health tools use v0.2 `devicetypes/summary/` where the instance has it, and otherwise build the same figures from job and device listings. |
 | `LAVA_MCP_READ_ONLY` | `--read-only` | `false` | Hide write tools (submit/cancel/resubmit, artifact create/delete). |
 | `LAVA_MCP_TIMEOUT` | — | `30` | LAVA HTTP client timeout (seconds). |
@@ -84,6 +85,7 @@ See [lava-source-docs.md](lava-source-docs.md).
 | Env var | Default | Meaning |
 |---|---|---|
 | `LAVA_SOURCE_REPO` | (empty) | Git repo the deployed LAVA was built from. Enables `read_lava_docs`. |
+| `LAVA_DOCS_FALLBACK` | `https://gitlab.com/lava/lava` | With no `LAVA_SOURCE_REPO`, `read_lava_docs` fetches files from this GitLab project at the instance's commit, else its release, else `master`, and says which. Empty disables. |
 | `LAVA_SOURCE_REF` | (derived) | Ref to check out; empty = derive from the LAVA API version. |
 | `LAVA_SOURCE_DIR` | (temp subdir) | Local checkout dir for the mirror. |
 | `LAVA_SOURCE_POLL_INTERVAL` | `300` | Seconds between version re-reads / checkout updates. |

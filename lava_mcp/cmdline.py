@@ -9,7 +9,7 @@ import sys
 from collections.abc import Sequence
 
 
-from .config import Config
+from .config import Config, lavacli_identity
 from .server import build_http_app, build_server
 
 
@@ -39,6 +39,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--token", help="LAVA API token (default: $LAVA_TOKEN)", default=None
+    )
+    parser.add_argument(
+        "--identity",
+        "-i",
+        default=None,
+        help="Use a lavacli identity from lavacli.yaml for the URL and token "
+        "(default: $LAVA_IDENTITY; 'default' when no URL is given otherwise).",
     )
     parser.add_argument(
         "--api-version", default=None, help="REST API version (default: v0.2)"
@@ -113,6 +120,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.url = args.url
     if args.token:
         config.token = args.token
+    identity = args.identity or os.environ.get("LAVA_IDENTITY")
+    stdio = (args.transport or config.transport) == "stdio"
+    if identity or (not config.url and stdio):
+        try:
+            id_url, id_token = lavacli_identity(identity or "default")
+        except ValueError as exc:
+            if identity:
+                parser.error(str(exc))
+        else:
+            _apply_identity(config, id_url, id_token)
     if args.api_version:
         config.api_version = args.api_version
     if args.read_only:
@@ -144,7 +161,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"unsupported transport: {config.transport}")
     if config.transport == "stdio" and not config.url:
         parser.error(
-            "stdio mode needs --url or $LAVA_URL "
+            "stdio mode needs --url, $LAVA_URL or a lavacli identity "
             "(HTTP mode takes per-client X-Lava-Url/X-Lava-Token headers)"
         )
 
@@ -156,6 +173,26 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         uvicorn.run(build_http_app(server, config), host=config.host, port=config.port)
     return 0
+
+
+def _apply_identity(config: Config, url: str, token: str | None) -> None:
+    """Fill in what the identity gives and nothing set explicitly. Its token is only
+    used for its own instance, never sent to a different --url/$LAVA_URL."""
+    if not config.url:
+        config.url = url
+    if not config.token and token and _same_instance(config.url, url):
+        config.token = token
+
+
+def _same_instance(a: str, b: str) -> bool:
+    from urllib.parse import urlsplit
+
+    x, y = urlsplit(a), urlsplit(b)
+    return (x.scheme, x.netloc.lower(), x.path.rstrip("/")) == (
+        y.scheme,
+        y.netloc.lower(),
+        y.path.rstrip("/"),
+    )
 
 
 if __name__ == "__main__":
