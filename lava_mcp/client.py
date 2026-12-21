@@ -14,6 +14,11 @@ import yaml
 from .config import Config
 
 
+# Bounds the log-length probe on instances without logs/count/.
+_MAX_LOG_LINES = 1 << 24
+_STARTED_JOB_STATES = ("Running", "Canceling", "Finished")
+
+
 class LavaError(RuntimeError):
     """Raised when a LAVA REST call fails."""
 
@@ -220,6 +225,75 @@ class LavaClient:
         return self._request(
             "GET", f"jobs/{job_id}/logs/", params={"start": start, "end": end}
         ).text
+
+    def get_job_log_count(self, job_id: int | str) -> int:
+        """The number of lines in a job's log.
+
+        Uses v0.2 ``logs/count/`` where the instance has it; otherwise the end is
+        found by probing one-line ``logs/`` ranges.
+        """
+        try:
+            return int(self._get_json(f"jobs/{job_id}/logs/count/")["lines"])
+        except LavaError as exc:
+            if exc.status != 404:
+                raise
+        self.get_job(job_id)  # an unknown job raises here; else no count endpoint
+        return self._probe_log_count(job_id)
+
+    def _log_line_exists(self, job_id: int | str, line: int) -> bool:
+        try:
+            resp = self._request(
+                "GET", f"jobs/{job_id}/logs/", params={"start": line, "end": line + 1}
+            )
+        except LavaError as exc:
+            if exc.status == 404:
+                return False
+            raise
+        return bool(resp.text)
+
+    def _probe_log_count(self, job_id: int | str) -> int:
+        if not self._log_line_exists(job_id, 0):
+            return 0
+        low, high = 0, 1  # line `low` exists; find the first missing one
+        while self._log_line_exists(job_id, high):
+            low, high = high, high * 2
+            if high > _MAX_LOG_LINES:
+                return low + 1
+        while high - low > 1:
+            mid = (low + high) // 2
+            if self._log_line_exists(job_id, mid):
+                low = mid
+            else:
+                high = mid
+        return high
+
+    def get_job_tail(self, job_id: int | str, lines: int) -> str:
+        """The last ``lines`` lines of a job's log."""
+        count = self.get_job_log_count(job_id)
+        if count == 0 or lines <= 0:
+            return ""
+        return self.get_job_logs(job_id, start=max(0, count - lines), end=count)
+
+    def get_job_configuration(self, job_id: int | str) -> dict[str, Any]:
+        """The configuration files a job ran with: definition, device, dispatcher,
+        env and env_dut (each a YAML string or None)."""
+        try:
+            return self._get_json(f"jobs/{job_id}/configuration/")
+        except LavaError as exc:
+            if exc.status != 404:
+                raise
+        job = self.get_job(job_id)  # an unknown job raises here
+        if job.get("state") not in _STARTED_JOB_STATES:
+            raise LavaError(f"job {job_id} has not started yet", status=404)
+        return {
+            "definition": job.get("original_definition") or job.get("definition") or None,
+            "device": None,
+            "dispatcher": None,
+            "env": None,
+            "env_dut": None,
+            "note": "this LAVA has no jobs/<id>/configuration/; "
+            "only the definition is available",
+        }
 
     def get_job_results(self, job_id: int | str, limit: int = 200) -> dict[str, Any]:
         return self._list(f"jobs/{job_id}/tests/", limit)

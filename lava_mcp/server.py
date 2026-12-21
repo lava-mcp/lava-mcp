@@ -1350,10 +1350,30 @@ def build_server(config: Config) -> MCPServer:
 
     @mcp.tool()
     def get_job_logs(
-        job_id: int, start: int | None = None, end: int | None = None
+        job_id: int,
+        start: int | None = None,
+        end: int | None = None,
+        tail: int | None = None,
     ) -> str:
-        """Get a job's logs (YAML). Optionally limit to the [start, end) line range."""
+        """Get a job's logs (YAML). Optionally limit to the [start, end) line range,
+        or pass ``tail`` for just the last N lines (start/end are then ignored)."""
+        if tail is not None:
+            return client().get_job_tail(job_id, tail)
         return client().get_job_logs(job_id, start=start, end=end)
+
+    @mcp.tool()
+    def get_job_log_count(job_id: int) -> Any:
+        """How many lines a job's log has so far (use with get_job_logs start/end)."""
+        return {"lines": client().get_job_log_count(job_id)}
+
+    @mcp.tool()
+    def get_job_configuration(job_id: int) -> Any:
+        """Get the configuration a started job ran with, as YAML strings: the job
+        definition, the rendered device dictionary, and the dispatcher, env and
+        env_dut files (None when the job did not use one). Errors until the job
+        starts. The device and env files can carry lab credentials: read what you
+        need, and do not paste them anywhere else."""
+        return client().get_job_configuration(job_id)
 
     @mcp.tool()
     def get_job_results(job_id: int, limit: int = 200) -> Any:
