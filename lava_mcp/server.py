@@ -2483,7 +2483,10 @@ def build_server(config: Config) -> MCPServer:
                     artifacts.set_lava_token_name(art.artifact_id, token_name)
                     lava_token_registered = True
                 except LavaError as exc:
-                    logger.warning("artifact: LAVA token registration failed: %s", exc)
+                    # LAVA's reply to a request carrying the token is not logged
+                    logger.warning(
+                        "artifact: LAVA token registration failed (HTTP %s)", exc.status
+                    )
                 url = artifacts.get_url(art)
                 header_value = token_name if lava_token_registered else token
                 deploy_block = f"url: {url}\nheaders:\n  Authorization: {header_value}"
