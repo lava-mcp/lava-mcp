@@ -71,6 +71,7 @@ def emit(text: str) -> None:
 
 
 def _stdin_reader() -> None:
+    """Read the test shell's input and hand each DEVICECMD ack to the waiting request."""
     global _pending_rc
     for raw in iter(sys.stdin.buffer.readline, b""):
         m = _ACK_RE.search(raw)
@@ -85,6 +86,7 @@ def _stdin_reader() -> None:
 
 
 def device_command(name: str) -> int:
+    """Ask the dispatcher to run a device command and wait for its exit code."""
     global _pending_name, _pending_rc
     with _dev_lock:
         with _ack_cond:
@@ -101,10 +103,12 @@ def device_command(name: str) -> int:
 
 
 def _valid_token(s: str) -> bool:
+    """Whether a command name is non-empty, has no whitespace and no '>'."""
     return bool(s) and not any(c.isspace() for c in s) and ">" not in s
 
 
 def _handle_client(conn: socket.socket) -> None:
+    """Answer one relay request (cmd or signal) on a client connection."""
     try:
         f = conn.makefile("rwb")
         line = f.readline()
@@ -138,6 +142,7 @@ def _handle_client(conn: socket.socket) -> None:
 
 
 def _serve(sock: socket.socket) -> None:
+    """Accept relay clients until the socket closes, one thread each."""
     while True:
         try:
             conn, _ = sock.accept()
@@ -147,6 +152,7 @@ def _serve(sock: socket.socket) -> None:
 
 
 def _auth_denied_count(path: str, offset: int) -> int:
+    """How many gateway auth refusals autossh has logged since offset."""
     try:
         with open(path, "rb") as f:
             f.seek(offset)
@@ -186,6 +192,7 @@ def run_tunnel(argv: list[str], attempts: int, delay: float) -> int:
 
 
 def main() -> int:
+    """Start the relay, then keep the gateway tunnel up for the life of the session."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--attempts", type=int, default=10)
     ap.add_argument("--retry-delay", type=float, default=5.0)

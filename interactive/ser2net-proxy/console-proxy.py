@@ -58,6 +58,7 @@ watchers: set[asyncio.StreamWriter] = set()
 
 
 def log(msg: str) -> None:
+    """Print a line to the proxy's log."""
     print(f"ser2net-proxy: {msg}", flush=True)
 
 
@@ -144,6 +145,7 @@ async def _read_control_prefix(reader: asyncio.StreamReader) -> bytes:
 async def handle_watcher(
     reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 ) -> None:
+    """Serve one connection: a SETPORT push, or a watcher of the console."""
     peer = writer.get_extra_info("peername")
     head = await _read_control_prefix(reader)
     if head == SETPORT_PREFIX:
@@ -199,6 +201,7 @@ async def _to_board(data: bytes) -> None:
 
 
 async def main() -> None:
+    """Start the console reader and the watcher listener, and run until stopped."""
     host = os.environ.get("SER2NET_HOST")
     port = os.environ.get("SER2NET_PORT")
     if host and port:

@@ -188,6 +188,7 @@ class BoardSession:
         return [pub for pub, exp in self.human_keys.items() if exp > now]
 
     def revoke_human_keys(self) -> None:
+        """Forget every human key authorised for this session."""
         self.human_keys.clear()
 
     def to_record(self) -> dict[str, Any]:
@@ -270,10 +271,12 @@ class SessionManager:
             self._load(max_age)
 
     def _path(self, session_id: str) -> Path:
+        """The state file for a session."""
         assert self.state_dir is not None
         return self.state_dir / f"{session_id}.json"
 
     def _load(self, max_age: float) -> None:
+        """Reload saved sessions, dropping unreadable files and any older than max_age."""
         assert self.state_dir is not None
         now = time.time()
         for path in self.state_dir.glob("s-*.json"):
@@ -299,6 +302,7 @@ class SessionManager:
         _write_private(self._path(session.session_id), json.dumps(session.to_record()))
 
     def _new_port(self) -> int:
+        """A free loopback port that no session, live or restored, already uses."""
         # a restored session's port is not bound until its tunnel dials in again
         used = {s.reverse_port for s in self.sessions.values()}
         while True:
@@ -312,6 +316,7 @@ class SessionManager:
         kind: str = "container",
         owner: str | None = None,
     ) -> BoardSession:
+        """Create and save a new session with its own keypair and reverse port."""
         private, public = generate_keypair()
         with self._lock:
             session = BoardSession(
@@ -328,15 +333,18 @@ class SessionManager:
         return session
 
     def get(self, session_id: str) -> BoardSession | None:
+        """The session with this id, or None."""
         return self.sessions.get(session_id)
 
     def remove(self, session_id: str) -> BoardSession | None:
+        """Drop a session and its state file, returning it if it existed."""
         session = self.sessions.pop(session_id, None)
         if session is not None and self.state_dir is not None:
             self._path(session_id).unlink(missing_ok=True)
         return session
 
     def list(self) -> list[BoardSession]:
+        """Every known session."""
         return list(self.sessions.values())
 
     def load_host_key(self) -> asyncssh.SSHKey:
@@ -368,6 +376,7 @@ class _GatewaySSHServer(asyncssh.SSHServer):
         self._forwarding = False  # this connection holds the session's reverse tunnel
 
     def connection_made(self, conn: asyncssh.SSHServerConnection) -> None:
+        """Check a new connection's source address against the allowlist."""
         peer = conn.get_extra_info("peername")
         ip = peer[0] if peer else ""
         # Loopback peers are the local WebSocket bridge (or host-local tooling). The
@@ -391,6 +400,7 @@ class _GatewaySSHServer(asyncssh.SSHServer):
             conn.close()
 
     def connection_lost(self, exc: Exception | None) -> None:
+        """Mark the session disconnected when its last tunnel goes away."""
         # The board container / console proxy dropped its tunnel. Mark the session
         # disconnected (unless it was closed or another tunnel already replaced it), so
         # a session whose job has gone stops being listed as connected.
@@ -407,13 +417,16 @@ class _GatewaySSHServer(asyncssh.SSHServer):
         logger.info("gateway: tunnel lost for %s (DISCONNECTED)", session.session_id)
 
     def begin_auth(self, username: str) -> bool:
+        """Remember the username (the session id) and require key auth."""
         self._username = username
         return True  # require key auth below
 
     def public_key_auth_supported(self) -> bool:
+        """Public key auth is the only method offered."""
         return True
 
     def validate_public_key(self, username: str, key: asyncssh.SSHKey) -> bool:
+        """Accept the session's own key as the agent, or a live human key."""
         if not self._allowed:
             return False
         session = self._manager.get(username)
@@ -434,6 +447,7 @@ class _GatewaySSHServer(asyncssh.SSHServer):
         return False
 
     def server_requested(self, listen_host: str, listen_port: int) -> bool:
+        """Allow the agent's reverse tunnel, on loopback and the session's port only."""
         # The dial-out agent requests `ssh -R <reverse_port>:localhost:<svc>`. Only the
         # agent role may reverse-forward, and only the port we pre-allocated.
         if not self._allowed or self._role != "agent" or self._session is None:
@@ -478,6 +492,7 @@ class _GatewaySSHServer(asyncssh.SSHServer):
     def connection_requested(
         self, dest_host: str, dest_port: int, orig_host: str, orig_port: int
     ) -> bool:
+        """Allow a human to forward to their own session's loopback port only."""
         # A human forwards into the session with `ssh -W 127.0.0.1:<reverse_port>`.
         # Only the human role may do this, and only to their own session's loopback
         # port; the traffic then rides the agent's reverse tunnel to the board.
@@ -491,14 +506,17 @@ class _GatewaySSHServer(asyncssh.SSHServer):
     # own and no UNIX-socket forwarding, for any role. (asyncssh defaults deny these;
     # we override explicitly so the posture is not an accident of the base class.)
     def session_requested(self) -> bool:
+        """Refuse shells and commands on the gateway itself."""
         return False
 
     def unix_server_requested(self, listen_path: str) -> bool:
+        """Refuse UNIX socket forwarding."""
         return False
 
     def unix_connection_requested(
         self, dest_path: str, orig_host: str, orig_port: int
     ) -> bool:
+        """Refuse UNIX socket forwarding."""
         return False
 
 
@@ -526,6 +544,7 @@ class Gateway:
             error: list[BaseException] = []
 
             def run() -> None:
+                """Start the SSH server in the gateway's loop and keep the loop running."""
                 asyncio.set_event_loop(loop)
                 try:
                     loop.run_until_complete(self._start_server())
@@ -546,6 +565,7 @@ class Gateway:
             self._thread = thread
 
     async def _start_server(self) -> None:
+        """Start the asyncssh listener on loopback."""
         host_key = self.manager.load_host_key()
         # The gateway is WebSocket-only: clients reach it exclusively through the WS
         # bridge, which connects here over loopback. Bind asyncssh to loopback so it
@@ -598,6 +618,7 @@ class Gateway:
         socket until either side closes."""
 
         async def ws_to_tcp() -> None:
+            """Copy WebSocket messages to the SSH socket until either closes."""
             try:
                 while True:
                     data = await websocket.receive_bytes()
@@ -610,6 +631,7 @@ class Gateway:
                     writer.close()
 
         async def tcp_to_ws() -> None:
+            """Copy SSH socket data to the WebSocket until either closes."""
             try:
                 while True:
                     data = await reader.read(65536)
@@ -627,6 +649,7 @@ class Gateway:
         await asyncio.gather(ws_to_tcp(), tcp_to_ws(), return_exceptions=True)
 
     async def stop(self) -> None:
+        """Stop the gateway's event loop."""
         loop = self._loop
         if loop is None:
             return
@@ -635,6 +658,7 @@ class Gateway:
 
     # -- operations (submitted to the gateway loop) ------------------------
     def _submit(self, coro: Any) -> Any:
+        """Run a coroutine on the gateway's loop and await it from the caller's."""
         if self._loop is None:
             raise GatewayError("gateway is not started")
         return asyncio.wrap_future(asyncio.run_coroutine_threadsafe(coro, self._loop))
@@ -668,6 +692,7 @@ class Gateway:
         }
 
     async def wait_connected(self, session_id: str, timeout: float) -> bool:
+        """Wait up to timeout seconds for a session's tunnel; True if it connected."""
         session = self.manager.get(session_id)
         if session is None:
             raise GatewayError(f"unknown session {session_id}")
@@ -700,6 +725,7 @@ class Gateway:
     async def _set_console_target(
         self, session: BoardSession, host: str, port: str
     ) -> bool:
+        """Send the SETPORT line to a console proxy; True once it acknowledges."""
         # older proxies read only the first two fields, so the flag is safe to append
         flag = " writable" if session.console_writable else ""
         line = CONSOLE_SETPORT_PREFIX + f"{host} {port}{flag}\n".encode()
@@ -745,11 +771,13 @@ class Gateway:
     async def run(
         self, session_id: str, command: str, timeout: float = 120
     ) -> dict[str, Any]:
+        """Run a shell command in a session's container and return its output."""
         return await self._submit(self._run(session_id, command, timeout))
 
     async def _run(
         self, session_id: str, command: str, timeout: float
     ) -> dict[str, Any]:
+        """Run a command over the session's tunnel, on the gateway loop."""
         session = self.manager.get(session_id)
         if session is None:
             raise GatewayError(f"unknown session {session_id}")
