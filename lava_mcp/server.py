@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import functools
+import hashlib
 import inspect
 import logging
 import re
@@ -1030,6 +1031,10 @@ _TOOL_INFO: dict[str, tuple[str, str]] = {
     "create_artifact_upload": ("Create an artifact upload slot", "write"),
     "delete_artifact": ("Delete an artifact", "destructive"),
     "list_artifacts": ("List my artifacts", "read"),
+    "get_admin_file": ("Read an admin file", "read"),
+    "set_admin_file": ("Replace an admin file", "destructive"),
+    "set_device_health": ("Set device health", "write"),
+    "set_worker_health": ("Set worker health", "write"),
     "report_bug": ("Report a lava-mcp bug", "write"),
     "my_bug_reports": ("My bug reports", "read"),
     "list_bug_reports": ("List bug reports", "read"),
@@ -1049,6 +1054,13 @@ _EXPECTED_ERRORS = (
     ArtifactError,
     BugReportError,
 )
+
+
+def _sha256(text: str | None) -> str:
+    """Content hash for the admin files; "absent" for a file that doesn't exist."""
+    if text is None:
+        return "absent"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _tool_annotations(name: str) -> tuple[str | None, ToolAnnotations | None]:
@@ -1615,6 +1627,59 @@ def build_server(config: Config) -> MCPServer:
             return client().resubmit_job(job_id)
 
     # -- interactive board sessions (hosted gateway mode) ------------------
+    # -- admin writes (off unless LAVA_MCP_ADMIN_TOOLS) ---------------------
+    if config.admin_tools and not config.read_only:
+
+        @tool()
+        def get_admin_file(kind: str, name: str) -> Any:
+            """Read an admin-editable LAVA file, with the sha256 that
+            set_admin_file needs to change it. ``kind`` is one of
+            device_dictionary (name = device hostname), device_type_template and
+            device_type_health_check (name = device type), worker_dispatcher_config
+            and worker_env (name = worker hostname). A file that doesn't exist yet
+            has text null and sha256 "absent". Worker files can hold lab
+            credentials: do not paste them anywhere else."""
+            text = client().get_admin_file(kind, name)
+            return {"kind": kind, "name": name, "sha256": _sha256(text), "text": text}
+
+        @tool()
+        def set_admin_file(
+            kind: str, name: str, content: str, expected_sha256: str
+        ) -> Any:
+            """Replace an admin-editable LAVA file (kinds as for get_admin_file).
+            ``expected_sha256`` must be the sha256 get_admin_file returned for the
+            current file ("absent" to create one): if the file changed since, nothing
+            is written and the current sha256 is returned, so re-read and merge
+            instead of overwriting someone else's edit."""
+            lava = client()
+            current = _sha256(lava.get_admin_file(kind, name))
+            if current != expected_sha256:
+                raise ValueError(
+                    f"{kind} {name!r} changed since it was read (sha256 now "
+                    f"{current}); nothing written. Re-read it with get_admin_file."
+                )
+            result = lava.set_admin_file(kind, name, content)
+            return {
+                "kind": kind,
+                "name": name,
+                "previous_sha256": current,
+                "sha256": _sha256(content),
+                "lava": result,
+            }
+
+        @tool()
+        def set_device_health(hostname: str, health: str, reason: str) -> Any:
+            """Set a device's health (Good, Unknown, Looping, Bad, Maintenance or
+            Retired), recording ``reason``. Maintenance takes a board out of
+            scheduling; Unknown or Good returns it."""
+            return client().set_device_health(hostname, health, reason)
+
+        @tool()
+        def set_worker_health(hostname: str, health: str, reason: str) -> Any:
+            """Set a worker's health (Active, Maintenance or Retired), recording
+            ``reason``. Maintenance stops scheduling onto all its devices."""
+            return client().set_worker_health(hostname, health, reason)
+
     if gateway is not None and not config.read_only:
 
         @tool()

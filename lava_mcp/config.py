@@ -101,6 +101,10 @@ class Config:
     token: str | None = None
     api_version: str = "v0.2"
     read_only: bool = False
+    # Admin write tools (device dictionaries, device-type templates and health
+    # checks, worker config and env, device and worker health). Off by default;
+    # never offered when read_only.
+    admin_tools: bool = False
     timeout: float = 30.0
     # where the deployed LAVA's source lives, so an agent can read the exact code
     # running behind this instance when the docs don't answer a question. Set both to
@@ -253,6 +257,7 @@ class Config:
                 os.environ.get("LAVA_SOURCE_POLL_INTERVAL", "300")
             ),
             read_only=_env_bool("LAVA_MCP_READ_ONLY"),
+            admin_tools=_env_bool("LAVA_MCP_ADMIN_TOOLS"),
             timeout=float(os.environ.get("LAVA_MCP_TIMEOUT", "30")),
             transport=os.environ.get("LAVA_MCP_TRANSPORT", "stdio"),
             host=os.environ.get("LAVA_MCP_HOST", "127.0.0.1"),
