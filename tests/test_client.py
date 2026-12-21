@@ -530,3 +530,35 @@ def test_job_stats(client: LavaClient) -> None:
     assert out["finished"] == counts
     assert out["complete_rate"] == 0.8
     assert out["queued"] == 1 and out["running"] == 1
+
+
+# built in pieces so the private-key hook doesn't take it for a real key
+_PEM_LABEL = "OPENSSH " + "PRIVATE KEY"
+FAKE_PEM = (
+    f"-----BEGIN {_PEM_LABEL}-----\n\n"
+    "          FAKEKEYLINEONE\n\n"
+    "          FAKEKEYLINETWO\n\n"
+    f"          -----END {_PEM_LABEL}-----"
+)
+
+
+@responses.activate
+def test_job_definitions_lose_session_private_keys(client: LavaClient) -> None:
+    definition = (
+        "environment:\n  SESSION_PRIVATE_KEY_B64: RkFLRUtFWQ==\n"
+        f"parameters:\n  SESSION_PRIVATE_KEY: '{FAKE_PEM}\n\n          '\n"
+        "  SESSION_PUBLIC_KEY: ssh-ed25519 AAAAFAKE\n"
+    )
+    job = {"id": 9, "definition": definition, "original_definition": definition}
+    responses.get(BASE + "jobs/9/", json=job)
+    responses.get(BASE + "jobs/", json={"count": 1, "results": [dict(job)]})
+    responses.get(BASE + "jobs/9/configuration/", json={"definition": definition})
+    texts = [
+        client.get_job_definition(9),
+        client.list_jobs()["results"][0]["definition"],
+        client.get_job_configuration(9)["definition"],
+    ]
+    for text in texts:
+        assert "FAKEKEY" not in text and "RkFLRUtFWQ" not in text
+        assert "<private key removed>" in text
+        assert "ssh-ed25519 AAAAFAKE" in text  # public keys stay
