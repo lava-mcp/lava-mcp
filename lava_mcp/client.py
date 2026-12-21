@@ -30,6 +30,7 @@ ADMIN_FILES: dict[str, tuple[str, str]] = {
 
 
 def _admin_file(kind: str, name: str) -> tuple[str, str]:
+    """The v0.2 path and POST field for an admin file, after checking kind and name."""
     if kind not in ADMIN_FILES:
         raise ValueError(f"unknown kind {kind!r}; one of {', '.join(ADMIN_FILES)}")
     if not name or "/" in name or name in (".", ".."):
@@ -112,6 +113,10 @@ class LavaClient:
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
     ) -> requests.Response:
+        """Send one request to the REST API and return the response.
+
+        A failed connection or an HTTP error status raises LavaError.
+        """
         url = urljoin(self.base, path.lstrip("/"))
         try:
             resp = self.session.request(
@@ -131,6 +136,7 @@ class LavaClient:
         return resp
 
     def _get_json(self, path: str, **params: Any) -> Any:
+        """GET a path and return its decoded JSON body."""
         return self._request("GET", path, params=params).json()
 
     def _list(self, path: str, limit: int, **params: Any) -> dict[str, Any]:
@@ -142,9 +148,11 @@ class LavaClient:
 
     # -- system ------------------------------------------------------------
     def whoami(self) -> Any:
+        """The username the token authenticates as."""
         return self._get_json("system/whoami/")
 
     def version(self) -> Any:
+        """The LAVA server version."""
         return self._get_json("system/version/")
 
     def is_admin(self) -> bool:
@@ -172,12 +180,15 @@ class LavaClient:
 
     # -- inventory ---------------------------------------------------------
     def list_devices(self, limit: int = 50, **filters: Any) -> dict[str, Any]:
+        """One page of devices, optionally filtered."""
         return self._list("devices/", limit, **filters)
 
     def get_device(self, hostname: str) -> Any:
+        """One device's record."""
         return self._get_json(f"devices/{hostname}/")
 
     def get_device_dictionary(self, hostname: str, render: bool = False) -> str:
+        """A device's dictionary, as stored or rendered with its device-type template."""
         params = {"render": "true"} if render else None
         return self._request(
             "GET", f"devices/{hostname}/dictionary/", params=params
@@ -236,29 +247,35 @@ class LavaClient:
         )
 
     def list_device_types(self, limit: int = 100, **filters: Any) -> dict[str, Any]:
+        """One page of device types, optionally filtered."""
         return self._list("devicetypes/", limit, **filters)
 
     def list_workers(self, limit: int = 100) -> dict[str, Any]:
+        """One page of workers, without their tokens."""
         page = self._list("workers/", limit)
         page["results"] = [_without_worker_token(w) for w in page["results"]]
         return page
 
     # -- jobs --------------------------------------------------------------
     def list_jobs(self, limit: int = 25, **filters: Any) -> dict[str, Any]:
+        """One page of jobs, optionally filtered, without their tokens."""
         page = self._list("jobs/", limit, **filters)
         page["results"] = [_without_job_token(job) for job in page["results"]]
         return page
 
     def get_job(self, job_id: int | str) -> Any:
+        """One job's record, without its token."""
         return _without_job_token(self._get_json(f"jobs/{job_id}/"))
 
     def get_job_definition(self, job_id: int | str) -> str:
+        """The YAML a job was submitted with."""
         job = self.get_job(job_id)
         return job.get("original_definition") or job.get("definition") or ""
 
     def get_job_logs(
         self, job_id: int | str, start: int | None = None, end: int | None = None
     ) -> str:
+        """A job's log, or the lines from start up to end."""
         return self._request(
             "GET", f"jobs/{job_id}/logs/", params={"start": start, "end": end}
         ).text
@@ -278,6 +295,7 @@ class LavaClient:
         return self._probe_log_count(job_id)
 
     def _log_line_exists(self, job_id: int | str, line: int) -> bool:
+        """Whether a job's log has a line at this index."""
         try:
             resp = self._request(
                 "GET", f"jobs/{job_id}/logs/", params={"start": line, "end": line + 1}
@@ -289,6 +307,10 @@ class LavaClient:
         return bool(resp.text)
 
     def _probe_log_count(self, job_id: int | str) -> int:
+        """Find how many lines a job's log has by probing single lines.
+
+        Doubles until a line is missing, then bisects.
+        """
         if not self._log_line_exists(job_id, 0):
             return 0
         low, high = 0, 1  # line `low` exists; find the first missing one
@@ -322,10 +344,9 @@ class LavaClient:
         job = self.get_job(job_id)  # an unknown job raises here
         if job.get("state") not in _STARTED_JOB_STATES:
             raise LavaError(f"job {job_id} has not started yet", status=404)
+        definition = job.get("original_definition") or job.get("definition") or None
         return {
-            "definition": job.get("original_definition")
-            or job.get("definition")
-            or None,
+            "definition": definition,
             "device": None,
             "dispatcher": None,
             "env": None,
@@ -335,6 +356,7 @@ class LavaClient:
         }
 
     def get_job_results(self, job_id: int | str, limit: int = 200) -> dict[str, Any]:
+        """One page of a job's test cases."""
         return self._list(f"jobs/{job_id}/tests/", limit)
 
     def find_job_errors(self, job_id: int | str, limit: int = 50) -> dict[str, Any]:
@@ -364,10 +386,8 @@ class LavaClient:
                     }
                 )
         failed = self._list(f"jobs/{job_id}/tests/", limit, result="fail")
-        suites = {
-            s.get("id"): s.get("name")
-            for s in self._list(f"jobs/{job_id}/suites/", 500)["results"]
-        }
+        suite_rows = self._list(f"jobs/{job_id}/suites/", 500)["results"]
+        suite_names = {suite.get("id"): suite.get("name") for suite in suite_rows}
         return {
             "job_id": job.get("id", job_id),
             "state": job.get("state"),
@@ -378,11 +398,11 @@ class LavaClient:
             "failed_test_count": failed["count"],
             "failed_tests": [
                 {
-                    "suite": suites.get(t.get("suite"), t.get("suite")),
-                    "name": t.get("name"),
-                    "id": t.get("id"),
+                    "suite": suite_names.get(test.get("suite"), test.get("suite")),
+                    "name": test.get("name"),
+                    "id": test.get("id"),
                 }
-                for t in failed["results"]
+                for test in failed["results"]
             ],
         }
 
@@ -407,6 +427,7 @@ class LavaClient:
             filters["health_check"] = str(health_check).lower()
 
         def count(**extra: Any) -> int | None:
+            """How many jobs match the filters plus these extra ones."""
             return self._list("jobs/", 1, **filters, **extra)["count"]
 
         since = datetime.now(UTC) - timedelta(hours=hours)
@@ -432,6 +453,7 @@ class LavaClient:
         }
 
     def list_tags(self, limit: int = 200, **filters: Any) -> dict[str, Any]:
+        """One page of device tags."""
         return self._list("tags/", limit, **filters)
 
     # -- dashboards ---------------------------------------------------------
@@ -450,6 +472,7 @@ class LavaClient:
         return mode
 
     def _probe(self, path: str) -> bool:
+        """Whether the instance serves this path (False on 404 or 405)."""
         try:
             self._request("GET", path)
         except LavaError as exc:
@@ -472,6 +495,7 @@ class LavaClient:
         return out[:_LISTING_CAP]
 
     def dashboard_queue(self, limit: int = 500) -> Any:
+        """Jobs waiting for a device, in the order they would run."""
         # Without priority ordering the server drops it and orders by
         # submit_time only, so positions follow submission order there.
         page = self._get_json(
@@ -481,24 +505,25 @@ class LavaClient:
             limit=limit,
         )
         rows = page.get("results", []) if isinstance(page, dict) else page
-        results = [
-            {
-                **{k: job.get(k) for k in _QUEUE_FIELDS},
-                "queue_position": index + 1,
-            }
-            for index, job in enumerate(rows)
-            if isinstance(job, dict)
-        ]
+        results = []
+        for position, job in enumerate(rows, start=1):
+            if not isinstance(job, dict):
+                continue
+            entry = {field: job.get(field) for field in _QUEUE_FIELDS}
+            entry["queue_position"] = position
+            results.append(entry)
         count = page.get("count") if isinstance(page, dict) else len(results)
         return {"count": count, "results": results}
 
     def dashboard_running(self) -> Any:
+        """Per device type: running jobs and running and reserved devices."""
         mode = self.dashboard_mode()
         if mode == "summary":
             return self._get_json("devicetypes/summary/")
         rows: dict[str, dict[str, int]] = {}
 
         def row(name: Any) -> dict[str, int]:
+            """The counts row for a device type, created empty on first use."""
             return rows.setdefault(
                 str(name),
                 {"running_jobs": 0, "running_devices": 0, "reserved_devices": 0},
@@ -522,6 +547,7 @@ class LavaClient:
         return [{"name": name, **counts} for name, counts in sorted(rows.items())]
 
     def dashboard_lab_health(self) -> Any:
+        """Health and state of every device that isn't retired."""
         mode = self.dashboard_mode()
         # health__in by name comes with the summary; older servers take numbers
         filters = {"health__in": _LIVE_HEALTH} if mode == "summary" else {}
@@ -534,6 +560,7 @@ class LavaClient:
 
     # -- writes ------------------------------------------------------------
     def validate_job(self, definition: str) -> Any:
+        """Ask LAVA to validate a job definition without submitting it."""
         return self._request(
             "POST", "jobs/validate/", json={"definition": definition}
         ).json()
@@ -551,10 +578,12 @@ class LavaClient:
             raise
 
     def set_admin_file(self, kind: str, name: str, content: str) -> Any:
+        """Replace an admin file's content."""
         path, field = _admin_file(kind, name)
         return self._request("POST", path, json={field: content}).json()
 
     def set_device_health(self, hostname: str, health: str, reason: str) -> Any:
+        """Set a device's health, with a reason."""
         return self._request(
             "POST",
             f"devices/{hostname}/set_health/",
@@ -562,6 +591,7 @@ class LavaClient:
         ).json()
 
     def set_worker_health(self, hostname: str, health: str, reason: str) -> Any:
+        """Set a worker's health, with a reason."""
         return self._request(
             "POST",
             f"workers/{hostname}/set_health/",
@@ -569,9 +599,11 @@ class LavaClient:
         ).json()
 
     def submit_job(self, definition: str) -> Any:
+        """Submit a job definition and return the new job ids."""
         return self._request("POST", "jobs/", json={"definition": definition}).json()
 
     def cancel_job(self, job_id: int | str) -> Any:
+        """Cancel a queued or running job."""
         # Current LAVA registers jobs/<id>/cancel/ as POST-only; older
         # releases exposed it as GET-only. Try POST and fall back to GET
         # on 405 so either kind of instance can be cancelled.
@@ -584,6 +616,7 @@ class LavaClient:
         return _maybe_json(self._request("GET", path))
 
     def resubmit_job(self, job_id: int | str) -> Any:
+        """Submit a finished job again with the same definition."""
         return _maybe_json(self._request("POST", f"jobs/{job_id}/resubmit/"))
 
     # -- remote artifact tokens -------------------------------------------
@@ -593,14 +626,17 @@ class LavaClient:
     # the stored job definition or logs. We register the artifact-store secret under
     # a name and reference that name in the deploy block.
     def add_remote_artifact_token(self, name: str, token: str) -> None:
+        """Register a named remote artifact token for the caller."""
         self._request(
             "POST", "remote-artifact-tokens/", json={"name": name, "token": token}
         )
 
     def delete_remote_artifact_token(self, name: str) -> None:
+        """Remove one of the caller's remote artifact tokens."""
         self._request("DELETE", f"remote-artifact-tokens/{name}/")
 
     def list_remote_artifact_tokens(self) -> Any:
+        """The caller's remote artifact tokens, as LAVA lists them."""
         return self._get_json("remote-artifact-tokens/")
 
 
@@ -646,6 +682,7 @@ def _without_worker_token(worker: Any) -> Any:
 
 
 def _clean(params: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The params without None values, or None if nothing is left."""
     if not params:
         return None
     return {k: v for k, v in params.items() if v is not None}
@@ -689,6 +726,7 @@ _LAB_HEALTH_FIELDS = (
 
 
 def _maybe_json(resp: requests.Response) -> Any:
+    """A response's JSON body, or its status and the start of its text if it isn't JSON."""
     try:
         return resp.json()
     except ValueError:
