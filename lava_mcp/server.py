@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
+import inspect
 import logging
 import re
 from contextvars import ContextVar
@@ -22,13 +24,14 @@ import yaml
 logger = logging.getLogger("lava_mcp")
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from .artifacts import ArtifactError, ArtifactStore
 from .bugs import BugReportError, BugReportStore
 from .client import LavaClient, LavaError, client_from, ser2net_endpoint
 from .config import Config, server_version
-from .gateway import Gateway
+from .gateway import Gateway, GatewayError
 from .jobs import build_downloads_action, build_interactive_job, download_label
 from .source import LavaSourceMirror
 from .wsproxy import PROXY_SCRIPT, build_connect_script
@@ -1027,6 +1030,18 @@ _TOOL_INFO: dict[str, tuple[str, str]] = {
 }
 
 
+# Failures whose message is meant for the caller: LAVA's answer, a refused
+# permission, a bad argument, or a gateway, artifact or bug-report problem.
+_EXPECTED_ERRORS = (
+    LavaError,
+    PermissionError,
+    ValueError,
+    GatewayError,
+    ArtifactError,
+    BugReportError,
+)
+
+
 def _tool_annotations(name: str) -> tuple[str | None, ToolAnnotations | None]:
     info = _TOOL_INFO.get(name)
     if info is None:
@@ -1073,11 +1088,31 @@ def build_server(config: Config) -> MCPServer:
     )
 
     def tool() -> Any:
-        """``mcp.tool()`` with the title and hints from ``_TOOL_INFO``."""
+        """``mcp.tool()`` with the title and hints from ``_TOOL_INFO``, and with
+        the reason for an expected failure passed back to the caller (mcp hides
+        the message of any exception that isn't a ToolError)."""
 
         def register(fn: Any) -> Any:
             title, annotations = _tool_annotations(fn.__name__)
-            return mcp.tool(title=title, annotations=annotations)(fn)
+            if inspect.iscoroutinefunction(fn):
+
+                @functools.wraps(fn)
+                async def run(*args: Any, **kwargs: Any) -> Any:
+                    try:
+                        return await fn(*args, **kwargs)
+                    except _EXPECTED_ERRORS as exc:
+                        raise ToolError(str(exc)) from exc
+
+            else:
+
+                @functools.wraps(fn)
+                def run(*args: Any, **kwargs: Any) -> Any:
+                    try:
+                        return fn(*args, **kwargs)
+                    except _EXPECTED_ERRORS as exc:
+                        raise ToolError(str(exc)) from exc
+
+            return mcp.tool(title=title, annotations=annotations)(run)
 
         return register
 
