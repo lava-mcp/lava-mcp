@@ -19,14 +19,15 @@ SOCK = os.environ.get("LAVA_RELAY_SOCK", "/run/lava-relay.sock")
 
 
 def main() -> int:
+    """Run one device command through the session relay and return its exit code."""
     if len(sys.argv) != 2 or not sys.argv[1]:
         sys.stderr.write("usage: lava-device-command <name>\n")
         return 2
     name = sys.argv[1]
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(300)
-        s.connect(SOCK)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(300)
+        sock.connect(SOCK)
     except OSError as exc:
         sys.stderr.write(
             f"lava-device-command: relay unavailable ({exc}); "
@@ -34,8 +35,8 @@ def main() -> int:
         )
         return 1
     try:
-        s.sendall(f"cmd {name}\n".encode())
-        resp = s.makefile("rb").readline().decode(errors="replace").strip()
+        sock.sendall(f"cmd {name}\n".encode())
+        resp = sock.makefile("rb").readline().decode(errors="replace").strip()
     except OSError as exc:
         sys.stderr.write(f"lava-device-command: relay error ({exc})\n")
         return 1
