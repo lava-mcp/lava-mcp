@@ -8,7 +8,6 @@ import os
 import sys
 from collections.abc import Sequence
 
-
 from .config import Config, lavacli_identity
 from .server import build_http_app, build_server
 

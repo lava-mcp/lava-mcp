@@ -21,9 +21,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 import yaml
-
-logger = logging.getLogger("lava_mcp")
-
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
@@ -36,6 +33,8 @@ from .gateway import Gateway, GatewayError
 from .jobs import build_downloads_action, build_interactive_job, download_label
 from .source import LavaSourceMirror, RemoteLavaDocs
 from .wsproxy import PROXY_SCRIPT, build_connect_script
+
+logger = logging.getLogger("lava_mcp")
 
 # The MCP endpoint path; the gateway, proxy-helper and artifact routes hang off it.
 MCP_PATH = "/mcp"
@@ -2472,9 +2471,7 @@ def build_server(config: Config) -> MCPServer:
                     logger.warning("artifact: LAVA token registration failed: %s", exc)
                 url = artifacts.get_url(art)
                 header_value = token_name if lava_token_registered else token
-                deploy_block = (
-                    f"url: {url}\n" f"headers:\n" f"  Authorization: {header_value}"
-                )
+                deploy_block = f"url: {url}\nheaders:\n  Authorization: {header_value}"
                 # a full deploy action showing exactly where deploy_block sits, so the
                 # agent does not have to guess the nesting (indent under images.<label>).
                 example_job_snippet = (
@@ -2503,8 +2500,7 @@ def build_server(config: Config) -> MCPServer:
                         ),
                     },
                     "put_command": (
-                        f"curl -fsS -T <local-file> "
-                        f'-H "Authorization: {token}" {url}'
+                        f'curl -fsS -T <local-file> -H "Authorization: {token}" {url}'
                     ),
                     "fetch_command": (
                         f'curl -fsSL -H "Authorization: {token}" '
@@ -2675,9 +2671,7 @@ def build_server(config: Config) -> MCPServer:
             (superuser) account; LAVA_MCP_BUG_ADMIN_USERS narrows further if set.
             """
             user = require_bug_admin()
-            report = bugs.resolve(
-                bug_id, response=response or None, responder=user
-            )
+            report = bugs.resolve(bug_id, response=response or None, responder=user)
             if report is None:
                 return {"resolved": False, "reason": "unknown open bug id"}
             return {"resolved": True, "bug_id": bug_id, "archived": True}
@@ -2687,7 +2681,7 @@ def build_server(config: Config) -> MCPServer:
             """Delete a bug report for good — open or archived (operator tool).
 
             Unlike `resolve_bug_report` this keeps no copy, so the filer can no longer
-            read it. Use it to clear the archive or drop an unparseable/spam report.
+            read it. Use it to clear the archive or drop an unparsable/spam report.
             Requires a LAVA ADMIN (superuser) account; LAVA_MCP_BUG_ADMIN_USERS narrows
             further if set.
             """

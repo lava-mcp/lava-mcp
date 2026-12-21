@@ -10,6 +10,7 @@ run or failed; the job log carries the detail).
   e.g.:  lava-device-command power_off
          lava-device-command hard_reset
 """
+
 import os
 import socket
 import sys

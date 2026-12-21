@@ -86,7 +86,7 @@ class BugReport:
         return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "BugReport":
+    def from_dict(cls, data: dict[str, Any]) -> BugReport:
         """Build from stored JSON, ignoring unknown keys (forward/backward compatible)."""
         if cls._FIELD_NAMES is None:
             cls._FIELD_NAMES = {f.name for f in dataclasses.fields(cls)}
@@ -120,9 +120,7 @@ class BugReportStore:
         max_count: int,
     ) -> None:
         self.root = (
-            Path(root)
-            if root
-            else Path(tempfile.gettempdir()) / "lava-mcp-bug-reports"
+            Path(root) if root else Path(tempfile.gettempdir()) / "lava-mcp-bug-reports"
         )
         self.archive_root = self.root / "archive"
         self.root.mkdir(parents=True, exist_ok=True)
@@ -139,9 +137,7 @@ class BugReportStore:
         base = self.archive_root if archived else self.root
         return base / f"{bug_id}.json"
 
-    def _load_dir(
-        self, base: Path, status: str, into: dict[str, BugReport]
-    ) -> None:
+    def _load_dir(self, base: Path, status: str, into: dict[str, BugReport]) -> None:
         for meta in base.glob("*.json"):
             text = ""
             try:
@@ -150,8 +146,9 @@ class BugReportStore:
             except (ValueError, TypeError):
                 # Keep it visible (and purgeable) rather than dropping a report
                 # someone took the trouble to file — see listindex's reports.parse.
-                logger.warning("bug report: unparseable file %s (kept as malformed)",
-                               meta.name)
+                logger.warning(
+                    "bug report: unparsable file %s (kept as malformed)", meta.name
+                )
                 try:
                     created = meta.stat().st_mtime
                 except OSError:
@@ -160,7 +157,7 @@ class BugReportStore:
                     bug_id=meta.stem,
                     created=created,
                     reporter="unknown",
-                    summary="(unparseable report — read the file on disk)",
+                    summary="(unparsable report — read the file on disk)",
                     status=status,
                     malformed=True,
                 )
@@ -306,9 +303,7 @@ class BugReportStore:
             report.responded = time.time()
             report.status = STATUS_ANSWERED
             self._persist(report)
-        logger.info(
-            "bug report: answered id=%s by=%s", bug_id, responder or "-"
-        )
+        logger.info("bug report: answered id=%s by=%s", bug_id, responder or "-")
         return report
 
     def resolve(
@@ -357,7 +352,7 @@ class BugReportStore:
         if len(self._archived) <= self.max_count:
             return
         ordered = sorted(
-            self._archived.values(), key=lambda r: (r.resolved_at or r.created)
+            self._archived.values(), key=lambda r: r.resolved_at or r.created
         )
         for report in ordered[: len(self._archived) - self.max_count]:
             self._archived.pop(report.bug_id, None)

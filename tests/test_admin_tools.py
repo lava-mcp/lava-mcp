@@ -50,7 +50,11 @@ def test_get_admin_file_returns_text_and_hash() -> None:
 
 @responses.activate
 def test_missing_file_is_absent() -> None:
-    responses.get(DICT, status=400, body='{"detail": "Device \'db1\' does not have a configuration"}')
+    responses.get(
+        DICT,
+        status=400,
+        body='{"detail": "Device \'db1\' does not have a configuration"}',
+    )
     server = build_server(Config(url="https://x", admin_tools=True))
     out = _call(server, "get_admin_file", {"kind": "device_dictionary", "name": "db1"})
     assert out["text"] is None and out["sha256"] == "absent"
@@ -64,8 +68,12 @@ def test_set_admin_file_writes_when_unchanged() -> None:
     out = _call(
         server,
         "set_admin_file",
-        {"kind": "device_dictionary", "name": "db1", "content": "new",
-         "expected_sha256": _sha("old")},
+        {
+            "kind": "device_dictionary",
+            "name": "db1",
+            "content": "new",
+            "expected_sha256": _sha("old"),
+        },
     )
     assert out["sha256"] == _sha("new") and out["previous_sha256"] == _sha("old")
     assert json.loads(post.calls[0].request.body) == {"dictionary": "new"}
@@ -80,8 +88,12 @@ def test_set_admin_file_refuses_a_blind_overwrite() -> None:
         asyncio.run(
             server.call_tool(
                 "set_admin_file",
-                {"kind": "device_dictionary", "name": "db1", "content": "new",
-                 "expected_sha256": _sha("old")},
+                {
+                    "kind": "device_dictionary",
+                    "name": "db1",
+                    "content": "new",
+                    "expected_sha256": _sha("old"),
+                },
             )
         )
     assert post.call_count == 0
@@ -103,7 +115,12 @@ def test_unknown_kind_and_bad_names_are_refused() -> None:
 def test_set_device_health_posts_reason() -> None:
     post = responses.post(API + "devices/db1/set_health/", json={"message": "ok"})
     server = build_server(Config(url="https://x", admin_tools=True))
-    _call(server, "set_device_health",
-          {"hostname": "db1", "health": "Maintenance", "reason": "cable swap"})
+    _call(
+        server,
+        "set_device_health",
+        {"hostname": "db1", "health": "Maintenance", "reason": "cable swap"},
+    )
     assert json.loads(post.calls[0].request.body) == {
-        "health": "Maintenance", "reason": "cable swap"}
+        "health": "Maintenance",
+        "reason": "cable swap",
+    }

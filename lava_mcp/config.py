@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-from urllib.parse import unquote, urlsplit, urlunsplit
 from dataclasses import dataclass
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -217,7 +217,7 @@ class Config:
     bug_admin_users: tuple[str, ...] = ()
 
     @classmethod
-    def from_env(cls) -> "Config":
+    def from_env(cls) -> Config:
         # url/token are optional: in hosted mode clients supply them via headers.
         url = os.environ.get("LAVA_URL", "")
         gw_port = int(os.environ.get("LAVA_MCP_GATEWAY_PORT", "2222"))
@@ -310,9 +310,7 @@ class Config:
                 os.environ.get("LAVA_MCP_BUG_REPORT_MAX_BYTES", str(8 * 1024))
             ),
             bug_report_total_max_bytes=int(
-                os.environ.get(
-                    "LAVA_MCP_BUG_REPORT_TOTAL_MAX_BYTES", str(4 * 1024**2)
-                )
+                os.environ.get("LAVA_MCP_BUG_REPORT_TOTAL_MAX_BYTES", str(4 * 1024**2))
             ),
             bug_report_max_count=int(
                 os.environ.get("LAVA_MCP_BUG_REPORT_MAX_COUNT", "1000")

@@ -291,7 +291,7 @@ def test_require_remote_access_device_raises_when_none_tagged() -> None:
 def test_require_remote_access_device_noop_when_gate_disabled() -> None:
     client = _FakeDevicesClient(count=0)
     _require_remote_access_device(client, "qcs6490", "")  # empty tag disables the gate
-    assert client.calls == []
+    assert not client.calls
 
 
 def test_require_test_services_device_passes_when_allowed() -> None:
@@ -528,7 +528,7 @@ actions:
     assert urls == ["https://host/a/b/qcs615-ride/core-image-base.rootfs.tar.gz"]
     # the Authorization header value is not a URL and must not be collected
     assert all(u.startswith("http") for u in urls)
-    assert deploy_urls_from_definition("not: [valid") == []
+    assert not deploy_urls_from_definition("not: [valid")
 
 
 def test_url_match_score_prefers_same_filename_and_path() -> None:
@@ -545,10 +545,8 @@ def test_url_match_score_prefers_same_filename_and_path() -> None:
 
 
 def test_find_boot_template_registered() -> None:
-    import asyncio as _asyncio
-
     server = build_server(Config(url="https://x"))
-    names = {t.name for t in _asyncio.run(server.list_tools())}
+    names = {t.name for t in asyncio.run(server.list_tools())}
     assert "find_boot_template" in names
 
 
@@ -623,7 +621,9 @@ def test_every_tool_has_a_title_and_hints() -> None:
         assert t.annotations is not None and t.annotations.open_world_hint
     hints = {t.name: t.annotations for t in tools}
     assert hints["list_jobs"].read_only_hint
-    assert hints["cancel_job"].destructive_hint and not hints["cancel_job"].read_only_hint
+    assert (
+        hints["cancel_job"].destructive_hint and not hints["cancel_job"].read_only_hint
+    )
     assert not hints["submit_job"].read_only_hint
     assert set(hints) <= set(_TOOL_INFO)
 

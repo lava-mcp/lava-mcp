@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from lava_mcp.source import LavaSourceMirror, _safe_join
 
 

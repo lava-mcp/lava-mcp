@@ -6,7 +6,7 @@ import json
 import time
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urljoin
 
@@ -14,7 +14,6 @@ import requests
 import yaml
 
 from .config import Config
-
 
 # Log levels find_job_errors reports.
 _ERROR_LEVELS = ("error", "exception")
@@ -67,7 +66,7 @@ class LavaError(RuntimeError):
         self.status = status
 
 
-def client_from(cfg: Config, headers: Mapping[str, str] | None = None) -> "LavaClient":
+def client_from(cfg: Config, headers: Mapping[str, str] | None = None) -> LavaClient:
     """Build a LavaClient for one request.
 
     The LAVA *target* is normally pinned server-side: a deployment sets
@@ -169,9 +168,7 @@ class LavaClient:
             return True
         if resp.status_code == 403:
             return False
-        raise LavaError(
-            f"GET {url} -> HTTP {resp.status_code}: {resp.text[:200]}"
-        )
+        raise LavaError(f"GET {url} -> HTTP {resp.status_code}: {resp.text[:200]}")
 
     # -- inventory ---------------------------------------------------------
     def list_devices(self, limit: int = 50, **filters: Any) -> dict[str, Any]:
@@ -326,7 +323,9 @@ class LavaClient:
         if job.get("state") not in _STARTED_JOB_STATES:
             raise LavaError(f"job {job_id} has not started yet", status=404)
         return {
-            "definition": job.get("original_definition") or job.get("definition") or None,
+            "definition": job.get("original_definition")
+            or job.get("definition")
+            or None,
             "device": None,
             "dispatcher": None,
             "env": None,
@@ -410,9 +409,11 @@ class LavaClient:
         def count(**extra: Any) -> int | None:
             return self._list("jobs/", 1, **filters, **extra)["count"]
 
-        since = datetime.now(timezone.utc) - timedelta(hours=hours)
+        since = datetime.now(UTC) - timedelta(hours=hours)
         finished = {
-            health: count(state="Finished", health=health, end_time__gt=since.isoformat())
+            health: count(
+                state="Finished", health=health, end_time__gt=since.isoformat()
+            )
             for health in ("Complete", "Incomplete", "Canceled")
         }
         total = sum(n or 0 for n in finished.values())
@@ -439,7 +440,7 @@ class LavaClient:
     # the device health__in filter). Without it, the same figures are built
     # from job and device listings.
     def dashboard_mode(self) -> str:
-        """"summary" or "listing", probed once per instance."""
+        """ "summary" or "listing", probed once per instance."""
         key = self.config.url.rstrip("/")
         cached = _DASHBOARD_MODES.get(key)
         if cached and time.monotonic() - cached[1] < _DASHBOARD_MODE_TTL:
@@ -545,9 +546,7 @@ class LavaClient:
             return self._request("GET", path).text
         except LavaError as exc:
             # LAVA answers 404, or 400 "... does not have a configuration"
-            if exc.status == 404 or (
-                exc.status == 400 and "does not have" in str(exc)
-            ):
+            if exc.status == 404 or (exc.status == 400 and "does not have" in str(exc)):
                 return None
             raise
 

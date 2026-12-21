@@ -27,6 +27,7 @@ inherits PID 1's stdin/stdout). It:
 autossh's own output is sent to a log file, not the pty, so it can never corrupt a
 marker. stdlib only (matches the console proxy's dependency-free style).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -176,7 +177,9 @@ def run_tunnel(argv: list[str], attempts: int, delay: float) -> int:
                 proc.wait()
                 emit("lava-mcp: the gateway no longer knows this session, ending it\n")
                 return 1
-        emit(f"lava-mcp: gateway connection exited (attempt {i}), retrying in {delay}s\n")
+        emit(
+            f"lava-mcp: gateway connection exited (attempt {i}), retrying in {delay}s\n"
+        )
         time.sleep(delay)
     emit(f"lava-mcp: giving up after {attempts} gateway connect attempts\n")
     return 1
@@ -199,7 +202,8 @@ def main() -> int:
         pass
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.bind(SOCK_PATH)
-    os.chmod(SOCK_PATH, 0o666)
+    # Every login in the session container must reach the relay.
+    os.chmod(SOCK_PATH, 0o666)  # nosec B103
     sock.listen(16)
     threading.Thread(target=_serve, args=(sock,), daemon=True).start()
     threading.Thread(target=_stdin_reader, daemon=True).start()

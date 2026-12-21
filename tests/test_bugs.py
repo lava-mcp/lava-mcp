@@ -6,7 +6,11 @@ from lava_mcp.bugs import BugReportError, BugReportStore, clean_text
 
 
 def make_store(tmp_path, **kw) -> BugReportStore:
-    opts = dict(max_report_bytes=8 * 1024, total_max_bytes=4 * 1024**2, max_count=1000)
+    opts = {
+        "max_report_bytes": 8 * 1024,
+        "total_max_bytes": 4 * 1024**2,
+        "max_count": 1000,
+    }
     opts.update(kw)
     return BugReportStore(str(tmp_path), **opts)
 
@@ -86,8 +90,9 @@ def test_resolve_archives_and_frees_intake(tmp_path) -> None:
     # archived report is readable by its filer and survives a reload
     reloaded = make_store(tmp_path, max_count=1)
     mine = reloaded.mine("a")
-    assert any(m.bug_id == r.bug_id and m.response == "fixed in next build"
-               for m in mine)
+    assert any(
+        m.bug_id == r.bug_id and m.response == "fixed in next build" for m in mine
+    )
 
 
 def test_respond_keeps_report_open_and_visible_to_filer(tmp_path) -> None:
