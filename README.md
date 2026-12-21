@@ -86,11 +86,10 @@ Bug reports (on by default): `report_bug`, `my_bug_reports` (read your own + any
 operators also get `list_bug_reports`, `respond_bug_report`, `resolve_bug_report`,
 `purge_bug_report`.
 
-## Test
+## Contributing
 
-```sh
-pytest
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md), and [AGENTS.md](AGENTS.md) for AI coding
+agents.
 
 ## License
 
