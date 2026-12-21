@@ -11,13 +11,17 @@ It is a thin client over LAVA's REST API (v0.2); point it at any LAVA instance.
 ## Quick start
 
 ```sh
-pip install -e .[dev]
+pip install git+https://github.com/lava-mcp/lava-mcp@<release-tag>
 
 export LAVA_URL=https://lava.example.com
 export LAVA_TOKEN=<your-api-token>
 lava-mcp                                  # stdio, for a local MCP client
 lava-mcp -i staging                       # or use a lavacli identity
+lava-mcp -i staging --read-only           # only the tools that read
 ```
+
+To add it to Claude Code, Codex or another MCP client, and to reuse your lavacli
+identities, see [Connecting an MCP client](docs/deployment.md#connecting-an-mcp-client).
 
 For a hosted HTTPS deployment (required by the interactive, console and artifact
 features) and per-request token handling, see **[docs/deployment.md](docs/deployment.md)**.
@@ -63,7 +67,12 @@ Read/observe: `whoami`, `version`, `list_devices`, `get_device`,
 `get_queue`, `get_running`, `get_lab_health`, `find_boot_template`, `validate_job`,
 `list_remote_artifact_tokens`.
 
-Write (omitted with `--read-only`): `submit_job`, `cancel_job`, `resubmit_job`.
+Write: `submit_job`, `cancel_job`, `resubmit_job`.
+
+`--read-only` leaves only the tools that read: it drops the write and admin tools, every
+board session and console tool, and `create_artifact_upload`/`delete_artifact`. Every
+tool carries MCP annotations saying whether it reads, writes or destroys, so a client
+can also ask before running the ones that change things.
 
 Admin (only with `--admin-tools`, never with `--read-only`): `get_admin_file` and
 `set_admin_file` for device dictionaries, device-type templates and health checks,
@@ -80,7 +89,8 @@ Serial console (hosted gateway mode): `check_serial_console_support`,
 Artifact store (hosted mode, when enabled): `create_artifact_upload`, `list_artifacts`,
 `delete_artifact`.
 
-LAVA docs & source (when `LAVA_SOURCE_REPO` is set): `read_lava_docs`.
+LAVA docs & source: `read_lava_docs`, from a local mirror when `LAVA_SOURCE_REPO` is
+set, otherwise fetched from upstream LAVA's GitLab project at the instance's version.
 
 Bug reports (on by default): `report_bug`, `my_bug_reports` (read your own + any reply);
 operators also get `list_bug_reports`, `respond_bug_report`, `resolve_bug_report`,
