@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import replace
@@ -337,7 +338,10 @@ class LavaClient:
         """The configuration files a job ran with: definition, device, dispatcher,
         env and env_dut (each a YAML string or None)."""
         try:
-            return self._get_json(f"jobs/{job_id}/configuration/")
+            files = self._get_json(f"jobs/{job_id}/configuration/")
+            if isinstance(files, dict) and isinstance(files.get("definition"), str):
+                files["definition"] = redact_private_keys(files["definition"])
+            return files
         except LavaError as exc:
             if exc.status != 404:
                 raise
@@ -689,14 +693,38 @@ def _clean(params: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def _without_job_token(job: Any) -> Any:
-    """Drop the job's dispatcher ``token`` from a TestJob record.
+    """Drop the job's dispatcher ``token`` and any private keys in its definitions.
 
-    LAVA includes it for superusers only. lava-mcp never needs it, and it
-    is a credential for that job, so keep it out of what agents see.
+    LAVA includes the token for superusers only. lava-mcp never needs it, and it
+    is a credential for that job, so keep it out of what agents see. Session jobs
+    carry their tunnel's private key in the definition; see redact_private_keys.
     """
     if isinstance(job, dict):
         job.pop("token", None)
+        for field in _DEFINITION_FIELDS:
+            if isinstance(job.get(field), str):
+                job[field] = redact_private_keys(job[field])
     return job
+
+
+def redact_private_keys(text: str) -> str:
+    """Replace PEM private key blocks and SESSION_PRIVATE_KEY_B64 values in text.
+
+    lava-mcp's own session jobs pass their tunnel key this way. The key is only
+    valid while its session is open, but nothing reading a job should see it.
+    """
+    text = _PEM_PRIVATE_KEY.sub("<private key removed>", text)
+    return _SESSION_KEY_B64.sub(r"\1<private key removed>", text)
+
+
+_DEFINITION_FIELDS = ("definition", "original_definition", "multinode_definition")
+# a PEM block, also when YAML has re-indented or blank-line-folded its lines
+_PEM_PRIVATE_KEY = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S
+)
+_SESSION_KEY_B64 = re.compile(
+    r"(SESSION_PRIVATE_KEY_B64[\"']?\s*[:=]\s*[\"']?)[A-Za-z0-9+/=]+"
+)
 
 
 _DASHBOARD_MODES: dict[str, tuple[str, float]] = {}
