@@ -602,3 +602,27 @@ def test_console_session_follows_a_different_job() -> None:
     _adopt_console_job(_Gw, session, 729755)
     assert session.job_id == 729755
     assert session.console_target is None
+
+
+def test_every_tool_has_a_title_and_hints() -> None:
+    from lava_mcp.server import _TOOL_INFO
+
+    server = build_server(
+        Config(
+            url="https://x",
+            gateway_enabled=True,
+            artifacts_enabled=True,
+            artifact_base_url="https://h/mcp/artifacts",
+            bug_reports_enabled=True,
+        )
+    )
+    tools = asyncio.run(server.list_tools())
+    assert tools
+    for t in tools:
+        assert t.title, t.name
+        assert t.annotations is not None and t.annotations.open_world_hint
+    hints = {t.name: t.annotations for t in tools}
+    assert hints["list_jobs"].read_only_hint
+    assert hints["cancel_job"].destructive_hint and not hints["cancel_job"].read_only_hint
+    assert not hints["submit_job"].read_only_hint
+    assert set(hints) <= set(_TOOL_INFO)

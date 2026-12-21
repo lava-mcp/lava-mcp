@@ -22,6 +22,7 @@ import yaml
 logger = logging.getLogger("lava_mcp")
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 from .artifacts import ArtifactError, ArtifactStore
 from .bugs import BugReportError, BugReportStore
@@ -970,6 +971,73 @@ def _register_artifact_routes(
         )
 
 
+# Title and behaviour hints for each tool, so clients can show a readable name
+# and tell reads from writes. Kinds: "read" changes nothing; "write" changes
+# state in LAVA or this server but can be repeated or undone; "destructive"
+# removes something for good. Every tool talks to an outside LAVA instance.
+_TOOL_INFO: dict[str, tuple[str, str]] = {
+    "whoami": ("Who am I", "read"),
+    "version": ("LAVA version", "read"),
+    "list_remote_artifact_tokens": ("List remote artifact tokens", "read"),
+    "read_lava_docs": ("Read LAVA docs and source", "read"),
+    "list_devices": ("List devices", "read"),
+    "get_device": ("Get device", "read"),
+    "get_device_dictionary": ("Get device dictionary", "read"),
+    "get_qdl_info": ("Get QDL flashing info", "read"),
+    "list_device_types": ("List device types", "read"),
+    "list_workers": ("List workers", "read"),
+    "list_jobs": ("List jobs", "read"),
+    "get_job": ("Get job", "read"),
+    "get_job_definition": ("Get job definition", "read"),
+    "find_boot_template": ("Find a boot template job", "read"),
+    "get_job_logs": ("Get job logs", "read"),
+    "get_job_log_count": ("Count job log lines", "read"),
+    "get_job_configuration": ("Get job configuration", "read"),
+    "get_job_results": ("Get job results", "read"),
+    "get_queue": ("Job queue", "read"),
+    "get_running": ("Running jobs per device type", "read"),
+    "get_lab_health": ("Lab health", "read"),
+    "validate_job": ("Validate a job definition", "read"),
+    "submit_job": ("Submit a job", "write"),
+    "cancel_job": ("Cancel a job", "destructive"),
+    "resubmit_job": ("Resubmit a job", "write"),
+    "open_board_session": ("Open a board session", "write"),
+    "run_in_session": ("Run a command in a board session", "write"),
+    "run_device_command": ("Run a device power or recovery command", "write"),
+    "close_board_session": ("Close a board session", "destructive"),
+    "list_board_sessions": ("List board sessions", "read"),
+    "attach_shell": ("Attach to a board session shell", "write"),
+    "check_serial_console_support": ("Check serial console support", "read"),
+    "open_console_session": ("Open a serial console session", "write"),
+    "check_console_ready": ("Check console readiness", "read"),
+    "attach_console": ("Attach to the serial console", "write"),
+    "close_console_session": ("Close a serial console session", "destructive"),
+    "create_artifact_upload": ("Create an artifact upload slot", "write"),
+    "delete_artifact": ("Delete an artifact", "destructive"),
+    "list_artifacts": ("List my artifacts", "read"),
+    "report_bug": ("Report a lava-mcp bug", "write"),
+    "my_bug_reports": ("My bug reports", "read"),
+    "list_bug_reports": ("List bug reports", "read"),
+    "respond_bug_report": ("Reply to a bug report", "write"),
+    "resolve_bug_report": ("Resolve a bug report", "write"),
+    "purge_bug_report": ("Delete a bug report", "destructive"),
+}
+
+
+def _tool_annotations(name: str) -> tuple[str | None, ToolAnnotations | None]:
+    info = _TOOL_INFO.get(name)
+    if info is None:
+        return None, None
+    title, kind = info
+    return title, ToolAnnotations(
+        title=title,
+        read_only_hint=kind == "read",
+        destructive_hint=kind == "destructive",
+        idempotent_hint=kind == "read",
+        open_world_hint=True,
+    )
+
+
 def build_server(config: Config) -> MCPServer:
     """Create an MCP server exposing LAVA operations as tools.
 
@@ -1000,6 +1068,15 @@ def build_server(config: Config) -> MCPServer:
         instructions=_docs_preamble(config) + _SERVER_INSTRUCTIONS,
         version=server_version(),
     )
+
+    def tool() -> Any:
+        """``mcp.tool()`` with the title and hints from ``_TOOL_INFO``."""
+
+        def register(fn: Any) -> Any:
+            title, annotations = _tool_annotations(fn.__name__)
+            return mcp.tool(title=title, annotations=annotations)(fn)
+
+        return register
 
     if gateway is not None:
         # Serve the gateway's SSH-over-WebSocket bridge as a route on this same app
@@ -1110,17 +1187,17 @@ def build_server(config: Config) -> MCPServer:
         return username
 
     # -- system / identity -------------------------------------------------
-    @mcp.tool()
+    @tool()
     def whoami() -> Any:
         """Return the LAVA user your token authenticates as."""
         return client().whoami()
 
-    @mcp.tool()
+    @tool()
     def version() -> Any:
         """Return the version of the connected LAVA server."""
         return client().version()
 
-    @mcp.tool()
+    @tool()
     def list_remote_artifact_tokens() -> Any:
         """List the NAMES of your LAVA remote artifact tokens (secret values hidden).
 
@@ -1160,7 +1237,7 @@ def build_server(config: Config) -> MCPServer:
         _source_mirror.ensure_started()
         mcp._lava_source_mirror = _source_mirror  # type: ignore[attr-defined]
 
-        @mcp.tool()
+        @tool()
         def read_lava_docs(
             path: str = "doc/content/technical-references/architecture.md",
         ) -> Any:
@@ -1188,7 +1265,7 @@ def build_server(config: Config) -> MCPServer:
             return _source_mirror.read(path)
 
     # -- inventory ---------------------------------------------------------
-    @mcp.tool()
+    @tool()
     def list_devices(
         device_type: str | None = None,
         health: str | None = None,
@@ -1204,17 +1281,17 @@ def build_server(config: Config) -> MCPServer:
             limit=limit, device_type=device_type, health=health, state=state
         )
 
-    @mcp.tool()
+    @tool()
     def get_device(hostname: str) -> Any:
         """Get the full record for one device by hostname."""
         return client().get_device(hostname)
 
-    @mcp.tool()
+    @tool()
     def get_device_dictionary(hostname: str) -> str:
         """Get a device's rendered configuration dictionary (Jinja2/YAML text)."""
         return client().get_device_dictionary(hostname)
 
-    @mcp.tool()
+    @tool()
     def get_qdl_info(hostname: str) -> Any:
         """Summarise a device's QDL/flash capability (qdl/fastboot deploy + boot params).
 
@@ -1224,18 +1301,18 @@ def build_server(config: Config) -> MCPServer:
         """
         return client().get_qdl_info(hostname)
 
-    @mcp.tool()
+    @tool()
     def list_device_types(limit: int = 100) -> Any:
         """List the device types known to this LAVA instance."""
         return client().list_device_types(limit=limit)
 
-    @mcp.tool()
+    @tool()
     def list_workers() -> Any:
         """List the dispatcher workers and their health/state."""
         return client().list_workers()
 
     # -- jobs --------------------------------------------------------------
-    @mcp.tool()
+    @tool()
     def list_jobs(
         state: str | None = None,
         health: str | None = None,
@@ -1270,7 +1347,7 @@ def build_server(config: Config) -> MCPServer:
             **_metadata_filters(metadata),
         )
 
-    @mcp.tool()
+    @tool()
     def get_job(job_id: int) -> Any:
         """Get the full record for one job: state, health, assigned device, times, and
         its `metadata` — a free-form dict submitters use to record build/source context
@@ -1279,12 +1356,12 @@ def build_server(config: Config) -> MCPServer:
         the job actually built/tested better than the definition alone."""
         return client().get_job(job_id)
 
-    @mcp.tool()
+    @tool()
     def get_job_definition(job_id: int) -> str:
         """Get the original submitted YAML job definition for a job."""
         return client().get_job_definition(job_id)
 
-    @mcp.tool()
+    @tool()
     def find_boot_template(
         artifact_url: str,
         device_type: str | None = None,
@@ -1348,7 +1425,7 @@ def build_server(config: Config) -> MCPServer:
             ),
         }
 
-    @mcp.tool()
+    @tool()
     def get_job_logs(
         job_id: int,
         start: int | None = None,
@@ -1361,12 +1438,12 @@ def build_server(config: Config) -> MCPServer:
             return client().get_job_tail(job_id, tail)
         return client().get_job_logs(job_id, start=start, end=end)
 
-    @mcp.tool()
+    @tool()
     def get_job_log_count(job_id: int) -> Any:
         """How many lines a job's log has so far (use with get_job_logs start/end)."""
         return {"lines": client().get_job_log_count(job_id)}
 
-    @mcp.tool()
+    @tool()
     def get_job_configuration(job_id: int) -> Any:
         """Get the configuration a started job ran with, as YAML strings: the job
         definition, the rendered device dictionary, and the dispatcher, env and
@@ -1375,29 +1452,29 @@ def build_server(config: Config) -> MCPServer:
         need, and do not paste them anywhere else."""
         return client().get_job_configuration(job_id)
 
-    @mcp.tool()
+    @tool()
     def get_job_results(job_id: int, limit: int = 200) -> Any:
         """Get a job's test-case results (pass/fail per case)."""
         return client().get_job_results(job_id, limit=limit)
 
     # -- dashboards (v0.2 devicetypes/summary/, or built from listings) --
-    @mcp.tool()
+    @tool()
     def get_queue() -> Any:
         """Get the queue of submitted jobs waiting for a device."""
         return client().dashboard_queue()
 
-    @mcp.tool()
+    @tool()
     def get_running() -> Any:
         """Get per-device-type running/reserved counts."""
         return client().dashboard_running()
 
-    @mcp.tool()
+    @tool()
     def get_lab_health() -> Any:
         """Get per-device health across the lab."""
         return client().dashboard_lab_health()
 
     # -- validate (no mutation, always available) --------------------------
-    @mcp.tool()
+    @tool()
     def validate_job(definition: str) -> Any:
         """Validate a YAML job definition without submitting it."""
         return client().validate_job(definition)
@@ -1420,7 +1497,7 @@ def build_server(config: Config) -> MCPServer:
 
     if not config.read_only:
 
-        @mcp.tool()
+        @tool()
         def submit_job(definition: str) -> Any:
             """Submit a YAML job definition. Returns the new job id(s).
 
@@ -1438,12 +1515,12 @@ def build_server(config: Config) -> MCPServer:
             """
             return client().submit_job(definition)
 
-        @mcp.tool()
+        @tool()
         def cancel_job(job_id: int) -> Any:
             """Request cancellation of a running or queued job."""
             return client().cancel_job(job_id)
 
-        @mcp.tool()
+        @tool()
         def resubmit_job(job_id: int) -> Any:
             """Resubmit a finished job with the same definition."""
             return client().resubmit_job(job_id)
@@ -1451,7 +1528,7 @@ def build_server(config: Config) -> MCPServer:
     # -- interactive board sessions (hosted gateway mode) ------------------
     if gateway is not None and not config.read_only:
 
-        @mcp.tool()
+        @tool()
         async def open_board_session(
             device_type: str,
             tags: list[str] | None = None,
@@ -1589,7 +1666,7 @@ def build_server(config: Config) -> MCPServer:
                 )
             return view
 
-        @mcp.tool()
+        @tool()
         async def run_in_session(
             session_id: str, command: str, timeout: int = 120
         ) -> Any:
@@ -1606,7 +1683,7 @@ def build_server(config: Config) -> MCPServer:
             await asyncio.to_thread(gateway.ensure_started)
             return await gateway.run(session_id, command, timeout=timeout)
 
-        @mcp.tool()
+        @tool()
         async def run_device_command(session_id: str, name: str) -> Any:
             """Run a LAVA device command on the worker for a board session.
 
@@ -1642,7 +1719,7 @@ def build_server(config: Config) -> MCPServer:
                 "stderr": res.get("stderr"),
             }
 
-        @mcp.tool()
+        @tool()
         async def close_board_session(session_id: str) -> Any:
             """Close a board session and cancel its LAVA job (releases the board)."""
             user = require_user(config.http_allow_users)
@@ -1706,7 +1783,7 @@ def build_server(config: Config) -> MCPServer:
                         s.job_id,
                     )
 
-        @mcp.tool()
+        @tool()
         async def list_board_sessions() -> Any:
             """List the interactive board sessions you own."""
             user = require_user(config.http_allow_users)
@@ -1718,7 +1795,7 @@ def build_server(config: Config) -> MCPServer:
                 if s.owner in (None, user)
             ]
 
-        @mcp.tool()
+        @tool()
         async def attach_shell(session_id: str) -> Any:
             """Get an ssh command for an interactive shell in the board's container.
 
@@ -1804,7 +1881,7 @@ def build_server(config: Config) -> MCPServer:
             }
 
         # -- serial console (Mode 2: ser2net proxy via LAVA Test Services) ----
-        @mcp.tool()
+        @tool()
         def check_serial_console_support(hostname: str) -> Any:
             """Check whether a device permits the serial-console proxy.
 
@@ -1825,7 +1902,7 @@ def build_server(config: Config) -> MCPServer:
                 ),
             }
 
-        @mcp.tool()
+        @tool()
         async def open_console_session(
             device_type: str | None = None, downloads: list[dict] | None = None
         ) -> Any:
@@ -1957,7 +2034,7 @@ def build_server(config: Config) -> MCPServer:
                 "add_to_job": add_to_job,
             }
 
-        @mcp.tool()
+        @tool()
         async def check_console_ready(
             job_id: int,
             sentinel: str = "LAVA_MCP_CONSOLE_WRITABLE",
@@ -2028,7 +2105,7 @@ def build_server(config: Config) -> MCPServer:
                         result["console_proxyable"] = True
             return result
 
-        @mcp.tool()
+        @tool()
         async def attach_console(session_id: str, job_id: int | None = None) -> Any:
             """Get a command to attach to the board's serial console (UART).
 
@@ -2134,7 +2211,7 @@ def build_server(config: Config) -> MCPServer:
                 ),
             }
 
-        @mcp.tool()
+        @tool()
         async def close_console_session(session_id: str) -> Any:
             """Close a serial-console session and revoke its human keys."""
             user = require_user(config.http_allow_users)
@@ -2165,7 +2242,7 @@ def build_server(config: Config) -> MCPServer:
 
         if not config.read_only:
 
-            @mcp.tool()
+            @tool()
             def create_artifact_upload(
                 filename: str,
                 size_bytes: int,
@@ -2313,7 +2390,7 @@ def build_server(config: Config) -> MCPServer:
                     "lava_token_registered": lava_token_registered,
                 }
 
-            @mcp.tool()
+            @tool()
             def delete_artifact(artifact_id: str) -> Any:
                 """Delete an uploaded artifact now and revoke its LAVA token."""
                 user = require_user(config.http_allow_users)
@@ -2323,7 +2400,7 @@ def build_server(config: Config) -> MCPServer:
                     return {"deleted": False, "reason": "unknown artifact or not yours"}
                 return {"deleted": True, "artifact_id": artifact_id}
 
-        @mcp.tool()
+        @tool()
         def list_artifacts() -> Any:
             """List your temporary artifacts (id, filename, size, state, expiry)."""
             user = require_user(config.http_allow_users)
@@ -2332,7 +2409,7 @@ def build_server(config: Config) -> MCPServer:
 
     if bugs is not None:
 
-        @mcp.tool()
+        @tool()
         def report_bug(
             summary: str,
             details: str = "",
@@ -2381,7 +2458,7 @@ def build_server(config: Config) -> MCPServer:
                 "size-limited — thank you. Check my_bug_reports later for a reply.",
             }
 
-        @mcp.tool()
+        @tool()
         def my_bug_reports() -> Any:
             """Read the bug reports YOU filed, with any operator reply (open to all).
 
@@ -2402,7 +2479,7 @@ def build_server(config: Config) -> MCPServer:
                 "reports": [r.public_view() for r in rows],
             }
 
-        @mcp.tool()
+        @tool()
         def list_bug_reports(include_resolved: bool = False) -> Any:
             """List filed bug reports for review (operator tool).
 
@@ -2415,7 +2492,7 @@ def build_server(config: Config) -> MCPServer:
             rows = bugs.list(include_resolved=include_resolved)
             return {"count": len(rows), "reports": [r.public_view() for r in rows]}
 
-        @mcp.tool()
+        @tool()
         def respond_bug_report(bug_id: str, response: str) -> Any:
             """Reply to a filed bug report so the filer can read it (operator tool).
 
@@ -2433,7 +2510,7 @@ def build_server(config: Config) -> MCPServer:
                 return {"responded": False, "reason": "unknown open bug id"}
             return {"responded": True, "bug_id": bug_id, "status": report.status}
 
-        @mcp.tool()
+        @tool()
         def resolve_bug_report(bug_id: str, response: str = "") -> Any:
             """Resolve a reviewed bug report, archiving it for the filer (operator tool).
 
@@ -2451,7 +2528,7 @@ def build_server(config: Config) -> MCPServer:
                 return {"resolved": False, "reason": "unknown open bug id"}
             return {"resolved": True, "bug_id": bug_id, "archived": True}
 
-        @mcp.tool()
+        @tool()
         def purge_bug_report(bug_id: str) -> Any:
             """Delete a bug report for good — open or archived (operator tool).
 
