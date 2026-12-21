@@ -642,3 +642,32 @@ def test_tool_failures_keep_lavas_reason() -> None:
         asyncio.run(server.call_tool("list_tags", {}))
     assert "403" in str(exc.value)
     assert "Authentication credentials were not provided" in str(exc.value)
+
+
+@responses.activate
+def test_token_registration_failure_does_not_log_lava_reply(tmp_path, caplog) -> None:
+    responses.get(
+        "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
+    )
+    responses.post(
+        "https://lava.example/api/v0.2/remote-artifact-tokens/",
+        status=400,
+        body="rejected token fake-reply-text",
+    )
+    server = build_server(
+        Config(
+            url="https://lava.example",
+            token="t",
+            artifacts_enabled=True,
+            artifact_dir=str(tmp_path),
+            artifact_base_url="https://mcp.example/mcp/artifacts",
+        )
+    )
+    with caplog.at_level("WARNING", logger="lava_mcp"):
+        asyncio.run(
+            server.call_tool(
+                "create_artifact_upload", {"filename": "a.bin", "size_bytes": 10}
+            )
+        )
+    assert "token registration failed (HTTP 400)" in caplog.text
+    assert "fake-reply-text" not in caplog.text
