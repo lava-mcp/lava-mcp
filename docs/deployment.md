@@ -33,18 +33,76 @@ export LAVA_TOKEN=<your-api-token>
 lava-mcp                                  # or: lava-mcp --read-only
 ```
 
-Launch over stdio from your MCP client (`claude_desktop_config.json` / Claude Code):
+## Connecting an MCP client
+
+Over stdio the MCP client starts `lava-mcp` itself, so the client only needs the
+command line. The examples use a lavacli identity, so no token goes in the client's
+config; replace `-i staging` with `LAVA_URL`/`LAVA_TOKEN` in the environment if you
+don't use lavacli.
+
+### Reusing a lavacli identity
+
+If you already use lavacli, lava-mcp reads the same `~/.config/lavacli.yaml`
+(`$XDG_CONFIG_HOME/lavacli.yaml`). Each identity's `uri` gives the instance and its
+`token` (or the password in the `uri`) the API token; LAVA accepts the same token over
+REST.
+
+```yaml
+# ~/.config/lavacli.yaml
+staging:
+  uri: https://lava-staging.example.com/RPC2
+  username: alice
+  token: <your-api-token>
+prod:
+  uri: https://lava.example.com/RPC2
+  username: alice
+  token: <your-api-token>
+```
+
+```sh
+lava-mcp -i staging                # same as LAVA_IDENTITY=staging lava-mcp
+lava-mcp -i prod --read-only       # look, don't touch
+lava-mcp                           # no URL or identity: tries the `default` identity
+```
+
+An explicit `--url`/`--token` (or `LAVA_URL`/`LAVA_TOKEN`) wins over the identity, and
+an identity's token is only sent to its own instance. lava-mcp only reads the identity
+file: lavacli itself doesn't call lava-mcp, so you use the two side by side with one
+set of identities.
+
+### Claude Code
+
+```sh
+claude mcp add lava -- lava-mcp -i staging
+claude mcp add lava-prod -- lava-mcp -i prod --read-only
+```
+
+### Claude Desktop and other JSON-configured clients
 
 ```json
 {
   "mcpServers": {
     "lava": {
       "command": "lava-mcp",
-      "env": { "LAVA_URL": "https://lava.example.com", "LAVA_TOKEN": "..." }
+      "args": ["-i", "staging"]
     }
   }
 }
 ```
+
+Without lavacli, pass the instance and token in `env` instead:
+`"env": { "LAVA_URL": "https://lava.example.com", "LAVA_TOKEN": "..." }`.
+
+### Codex
+
+```toml
+# ~/.codex/config.toml
+[mcp_servers.lava]
+command = "lava-mcp"
+args = ["-i", "staging"]
+```
+
+### A hosted server
 
 For a hosted server pinned to a LAVA instance, point Claude Code at the HTTP endpoint
 and pass only your token:
