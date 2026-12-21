@@ -243,9 +243,9 @@ container yourself and $HTTP_CACHE is set (a URL template containing %s), fetch 
 it — that is the lab's cache (kisscache) and it speeds up repeat/large downloads.
 
 Connecting to a session (attach_shell/attach_console): the result never contains the
-ssh key. Run its `fetch_command` in a shell: it downloads the connect script (which
-holds a short-lived key) to a file only you can read, once, from a URL that works
-for a few minutes. Do not print or paste the file's contents.
+ssh key. Save connect_script to a file and run it: its first run fetches the
+short-lived key once from a one-time URL into <file>.key, owner-only. Do not print or
+paste the .key file.
 
 Hit a bug? If this server offers report_bug, use it to file a short, TEXT-ONLY report
 about a defect, a wrong/confusing tool result, a gap in these instructions, or LAVA
@@ -1107,7 +1107,7 @@ def build_server(config: Config) -> MCPServer:
     gateway is enabled (hosted mode).
     """
     gateway = Gateway(config) if config.gateway_enabled else None
-    connect_tickets = TicketStore()
+    connect_tickets = TicketStore(ttl=900.0)
 
     if gateway is not None and not config.gateway_allow_ips:
         # The gateway still requires a valid per-session key, but with no source-IP
@@ -2049,10 +2049,16 @@ def build_server(config: Config) -> MCPServer:
                 info["reverse_port"],
                 session.container_user,
             )
+            # the script fetches its key from a one-time URL when it runs, so the
+            # key itself is never in this result; raw-ssh users get their own URL
+            script_key_url = connect_file_url(
+                info["gateway_ws_url"],
+                connect_tickets.issue(info["private_key"], key_file),
+            )
             connect_script = build_connect_script(
                 kind="shell",
                 ws_url=info["gateway_ws_url"],
-                private_key=info["private_key"],
+                key_url=script_key_url,
                 session_id=session_id,
                 reverse_port=info["reverse_port"],
                 container_user=session.container_user,
@@ -2069,17 +2075,20 @@ def build_server(config: Config) -> MCPServer:
             return {
                 "session_id": session_id,
                 "expires_in": info["expires_in"],
+                "connect_script": connect_script,
                 "connect_script_filename": script_file,
                 "fetch_command": fetch_command(script_url, script_file),
                 "connect_command": f"python3 {script_file}",
                 "note": (
                     "TWO WAYS to connect — pick one. The ssh key is never in this "
-                    "result: each URL below serves its file ONCE and expires in "
-                    f"{int(connect_tickets.ttl)} s, so fetch it straight away, and "
-                    "do not print the file. Call attach_shell again for fresh ones.\n"
-                    "(A) ONE-STEP SCRIPT (easiest): run fetch_command, then "
-                    "connect_command. The script holds your ephemeral key and the wss "
-                    "relay and opens the board shell. Delete it when done.\n"
+                    "result: it is fetched from a one-time URL that expires in "
+                    f"{int(connect_tickets.ttl) // 60} minutes. Call attach_shell "
+                    "again for a fresh one.\n"
+                    "(A) ONE-STEP SCRIPT (easiest): save connect_script to "
+                    "connect_script_filename (or run fetch_command), then run "
+                    "connect_command. Its first run downloads the key to "
+                    "<file>.key (owner-only) and opens the board shell; later runs "
+                    "reuse it. Do not print the .key file; delete both when done.\n"
                     "(B) your own ssh: run key_fetch_command, fetch lava-ws-proxy from "
                     "ws_proxy.url (a drop-in for `websocat -b <wss-url>`), save "
                     "ssh_config and run ssh_command.\n"
@@ -2370,10 +2379,16 @@ def build_server(config: Config) -> MCPServer:
                 info["reverse_port"],
                 info["gateway_host"],
             )
+            # the script fetches its key from a one-time URL when it runs, so the
+            # key itself is never in this result; raw-ssh users get their own URL
+            script_key_url = connect_file_url(
+                info["gateway_ws_url"],
+                connect_tickets.issue(info["private_key"], key_file),
+            )
             connect_script = build_connect_script(
                 kind="console",
                 ws_url=info["gateway_ws_url"],
-                private_key=info["private_key"],
+                key_url=script_key_url,
                 session_id=session_id,
                 reverse_port=info["reverse_port"],
                 gateway_host=info["gateway_host"],
@@ -2389,14 +2404,15 @@ def build_server(config: Config) -> MCPServer:
             )
             note = (
                 "TWO WAYS to attach — pick one. The ssh key is never in this result: "
-                "each URL below serves its file ONCE and expires in "
-                f"{int(connect_tickets.ttl)} s, so fetch it straight away, and do not "
-                "print the file. Call attach_console again for fresh ones.\n"
-                "(A) ONE-STEP SCRIPT (easiest): run fetch_command, then "
-                "connect_command. The script holds your ephemeral key and the wss "
-                "relay and opens the serial console. For a raw tty wrap it: `socat "
-                "-,raw,echo=0,escape=0x1d 'EXEC:python3 <file>,pty'`. Delete it when "
-                "done.\n"
+                "it is fetched from a one-time URL that expires in "
+                f"{int(connect_tickets.ttl) // 60} minutes. Call attach_console again "
+                "for a fresh one.\n"
+                "(A) ONE-STEP SCRIPT (easiest): save connect_script to "
+                "connect_script_filename (or run fetch_command), then run "
+                "connect_command. Its first run downloads the key to <file>.key "
+                "(owner-only) and opens the serial console; later runs reuse it. For "
+                "a raw tty wrap it: `socat -,raw,echo=0,escape=0x1d 'EXEC:python3 "
+                "<file>,pty'`. Do not print the .key file; delete both when done.\n"
                 "(B) your own ssh: run key_fetch_command, fetch lava-ws-proxy from "
                 "ws_proxy.url (a drop-in for `websocat -b <wss-url>`), then run "
                 "ssh_W_command or the raw_console wrapper.\n"
@@ -2407,6 +2423,7 @@ def build_server(config: Config) -> MCPServer:
             )
             return {
                 "session_id": session_id,
+                "connect_script": connect_script,
                 "connect_script_filename": script_file,
                 "fetch_command": fetch_command(script_url, script_file),
                 "connect_command": f"python3 {script_file}",

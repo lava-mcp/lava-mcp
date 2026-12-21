@@ -1284,7 +1284,8 @@ def test_attach_console_keeps_the_key_out_of_the_result(
     text = content.content[0].text
     assert "PRIVATE KEY" not in text and "PRIVATE_KEY_B64" not in text
     out = json.loads(text)
-    assert "private_key" not in out and "connect_script" not in out
+    assert "private_key" not in out
+    assert "KEY_URL = 'https://gw.example.com/connect/" in out["connect_script"]
     script_url = out["fetch_command"].split("'")[1]
     key_url = out["key_fetch_command"].split("'")[1]
     assert script_url.startswith("https://gw.example.com/connect/")
@@ -1295,9 +1296,13 @@ def test_attach_console_keeps_the_key_out_of_the_result(
         script_path = "/mcp/connect/" + script_url.rsplit("/", 1)[1]
         first = http.get(script_path)
         assert first.status_code == 200
-        assert "PRIVATE_KEY_B64" in first.text
+        assert first.text == out["connect_script"]
         assert first.headers["cache-control"] == "no-store"
         # one download only
         assert http.get(script_path).status_code == 404
         key = http.get("/mcp/connect/" + key_url.rsplit("/", 1)[1])
         assert "PRIVATE KEY" in key.text
+        # the script has its own ticket for the same key
+        script_key_url = out["connect_script"].split("KEY_URL = '")[1].split("'")[0]
+        script_key = http.get("/mcp/connect/" + script_key_url.rsplit("/", 1)[1])
+        assert script_key.text == key.text
