@@ -78,6 +78,7 @@ class LavaSourceMirror:
 
     # -- lifecycle ---------------------------------------------------------
     def ensure_started(self) -> None:
+        """Start the background sync thread, once."""
         with self._lock:
             if self._started:
                 return
@@ -85,6 +86,7 @@ class LavaSourceMirror:
         threading.Thread(target=self._run, name="lava-mcp-source", daemon=True).start()
 
     def _run(self) -> None:
+        """Sync the mirror forever, logging failures."""
         while True:
             try:
                 self.sync_once()
@@ -94,6 +96,7 @@ class LavaSourceMirror:
             time.sleep(self._next_delay())
 
     def _next_delay(self) -> float:
+        """Seconds until the next sync: short until the first one succeeds."""
         # Until the first sync succeeds, retry quickly: at startup the LAVA API is
         # often not up yet, and docs would otherwise stay dark for a whole interval.
         if self._ready:
@@ -101,11 +104,13 @@ class LavaSourceMirror:
         return min(self.poll_interval, _STARTUP_RETRY)
 
     def _resolve_ref(self) -> str:
+        """The ref to check out: the configured one, else the one the version gives."""
         if self.explicit_ref:
             return self.explicit_ref
         return self._ref_from_version(self._version_fn())
 
     def _git(self, *args: str) -> None:
+        """Run a git command, raising if it fails."""
         subprocess.run(
             ["git", *args],
             check=True,
@@ -165,13 +170,16 @@ class LavaSourceMirror:
     # -- state -------------------------------------------------------------
     @property
     def ready(self) -> bool:
+        """Whether a checkout is available to read."""
         return self._ready
 
     @property
     def ref(self) -> str | None:
+        """The ref currently checked out."""
         return self._ref
 
     def _not_ready(self) -> dict:
+        """The error returned while there is no checkout yet."""
         detail = f" (last error: {self._last_error})" if self._last_error else ""
         return {
             "error": "the LAVA source is not mirrored yet — the server is starting up "
@@ -181,6 +189,7 @@ class LavaSourceMirror:
 
     # -- reads (plain filesystem on the checkout) --------------------------
     def read(self, relpath: str) -> dict:
+        """A file from the checkout."""
         if not self._ready:
             return self._not_ready()
         target = _safe_join(self.dir, relpath)
@@ -196,6 +205,7 @@ class LavaSourceMirror:
             return {"path": relpath, "ref": self._ref, "text": text}
 
     def list(self, relpath: str) -> dict:
+        """The files under a directory of the checkout."""
         if not self._ready:
             return self._not_ready()
         base = _safe_join(self.dir, relpath)
@@ -251,22 +261,27 @@ class RemoteLavaDocs:
 
     @property
     def ready(self) -> bool:
+        """Always ready: files are fetched on demand."""
         return True
 
     @property
     def ref(self) -> str | None:
+        """The ref last resolved."""
         return self._ref
 
     def _get(self, endpoint: str, **params: object) -> requests.Response:
+        """GET a project API endpoint."""
         return self._http.get(self.api + endpoint, params=params, timeout=self.timeout)
 
     def _has_ref(self, ref: str) -> bool:
+        """Whether the project has this commit, tag or branch."""
         try:
             return self._get(f"/repository/commits/{quote(ref, safe='')}").ok
         except requests.RequestException:
             return False
 
     def _resolve(self) -> tuple[str, bool]:
+        """The ref to read from, and whether it is the instance's exact build."""
         with self._lock:
             if self._ref and time.monotonic() - self._resolved_at < _REMOTE_REF_TTL:
                 return self._ref, self._exact
@@ -287,6 +302,7 @@ class RemoteLavaDocs:
             return self._ref, self._exact
 
     def _answer(self, body: dict, ref: str, exact: bool) -> dict:
+        """Add the ref, and a note if it isn't exact, to a reply."""
         body["ref"] = ref
         if not exact:
             body["note"] = (
@@ -295,6 +311,7 @@ class RemoteLavaDocs:
         return body
 
     def read(self, relpath: str) -> dict:
+        """A file from the project at the resolved ref."""
         rel = (relpath or "").strip().lstrip("/").split("#", 1)[0]
         if not rel or "\0" in rel or ".." in rel.split("/"):
             return {"error": f"invalid path: {relpath!r}"}
@@ -310,6 +327,7 @@ class RemoteLavaDocs:
         return self._answer({"path": rel, "text": resp.text}, ref, exact)
 
     def list(self, relpath: str) -> dict:
+        """The files under a directory of the project at the resolved ref."""
         rel = (relpath or "").strip().strip("/")
         if "\0" in rel or ".." in rel.split("/"):
             return {"error": f"invalid path: {relpath!r}"}
