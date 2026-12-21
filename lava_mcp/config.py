@@ -8,6 +8,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
+    """Read an env var as a boolean (1, true, yes or on), or default if unset."""
     value = os.environ.get(name)
     if value is None:
         return default
@@ -218,6 +219,7 @@ class Config:
 
     @classmethod
     def from_env(cls) -> Config:
+        """Build the configuration from the environment."""
         # url/token are optional: in hosted mode clients supply them via headers.
         url = os.environ.get("LAVA_URL", "")
         gw_port = int(os.environ.get("LAVA_MCP_GATEWAY_PORT", "2222"))

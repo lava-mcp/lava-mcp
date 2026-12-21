@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from lava_mcp.cmdline import _apply_identity
+from lava_mcp.cmdline import _apply_identity, _same_instance
 from lava_mcp.config import Config, lavacli_identity
 
 
@@ -61,3 +61,9 @@ def test_identity_token_never_goes_to_another_instance() -> None:
     cfg = Config(url="https://elsewhere.example.com", token=None)
     _apply_identity(cfg, "https://lava.example.com", "tok-a")
     assert cfg.token is None
+
+
+def test_same_instance_ignores_case_and_trailing_slash() -> None:
+    assert _same_instance("https://LAVA.example.com/", "https://lava.example.com")
+    assert not _same_instance("https://lava.example.com", "http://lava.example.com")
+    assert not _same_instance("https://lava.example.com", "https://lava.example.org")

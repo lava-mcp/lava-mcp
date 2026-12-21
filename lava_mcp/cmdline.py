@@ -13,6 +13,7 @@ from .server import build_http_app, build_server
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Parse the command line and run the server over stdio or HTTP."""
     # Send lava-mcp logs (incl. the gateway's connection accept/reject lines) to
     # stderr so they appear in `docker logs`. Level via LAVA_MCP_LOG_LEVEL.
     level = os.environ.get("LAVA_MCP_LOG_LEVEL", "INFO").upper()
@@ -191,14 +192,15 @@ def _apply_identity(config: Config, url: str, token: str | None) -> None:
 
 
 def _same_instance(a: str, b: str) -> bool:
+    """Whether two LAVA URLs point at the same instance."""
     from urllib.parse import urlsplit
 
-    x, y = urlsplit(a), urlsplit(b)
-    return (x.scheme, x.netloc.lower(), x.path.rstrip("/")) == (
-        y.scheme,
-        y.netloc.lower(),
-        y.path.rstrip("/"),
-    )
+    def key(url: str) -> tuple[str, str, str]:
+        """The parts of a URL that identify an instance."""
+        parts = urlsplit(url)
+        return parts.scheme, parts.netloc.lower(), parts.path.rstrip("/")
+
+    return key(a) == key(b)
 
 
 if __name__ == "__main__":
