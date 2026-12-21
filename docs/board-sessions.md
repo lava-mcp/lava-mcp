@@ -137,18 +137,21 @@ board that won't boot. (For the board's own console, use `attach_console`.)
 
 It mints a short-lived keypair, authorises it **both** at the gateway (for the tunnel)
 and inside the board container (appended to its `authorized_keys` over the existing
-session). The key never appears in the tool result. Instead the reply gives a
-`fetch_command` that downloads a self-contained connect script, which holds the key and
-opens the shell in one step, from a one-time URL:
+session), and returns a **`connect_script`**: a Python script that opens the shell in
+one step. The key itself never appears in the tool result. The script's first run
+downloads it from a one-time URL and saves it next to the script as `<file>.key`,
+owner-only; later runs reuse that file.
 
 ```sh
-(umask 077 && curl -fsS -o lava-connect-<id>.py 'https://<host>/mcp/connect/<ticket>')
+# save the attach_shell `connect_script` to the given filename (or run the
+# returned fetch_command, which downloads the same script), then:
 python3 lava-connect-<id>.py        # opens the board shell
 ```
 
-Each `/mcp/connect/<ticket>` URL serves its file once and expires after 5 minutes, so a
-URL left in a transcript or log is useless. Call `attach_shell` again for fresh ones.
-The script holds an ephemeral private key: don't print it, and delete it when done.
+Each `/mcp/connect/<ticket>` URL serves its file once and expires after 15 minutes, so
+a URL left in a transcript or log is useless. Run the script within that time, or call
+`attach_shell` again for a fresh one. Don't print the `.key` file, and delete it and
+the script when done.
 It needs only `python3`, the `websockets` package (Debian/Ubuntu: `apt install
 python3-websockets`; anywhere: `pip install websockets`), and `ssh`. Internally it dials
 the gateway over `wss://.../mcp/gateway-ssh` using itself as the `ProxyCommand` (a
@@ -160,7 +163,7 @@ forwards but offers no shell of its own, and the container's key is never disclo
 `attach_shell`/`attach_console` support two connection styles, and the tool reply spells
 out both so an agent can pick:
 
-- **(A) One-step script — `fetch_command`, then `connect_command`.** Easiest, and the default for an agent that
+- **(A) One-step script — `connect_script` (or `fetch_command`), then `connect_command`.** Easiest, and the default for an agent that
   just wants a shell/console. It embeds the ephemeral key *and* the stdio↔wss relay (it
   is its own `ProxyCommand`), so `python3 <file>` connects in one step with nothing else
   to fetch. Use this unless you already drive `ssh` yourself.
@@ -179,8 +182,8 @@ ssh -F lava-shell-<id>.conf board-<id>   # ssh_config's ProxyCommand runs lava-w
 ```
 
 Both styles need only `python3`, the `websockets` package (Debian/Ubuntu: `apt install
-python3-websockets`; anywhere: `pip install websockets`), and `ssh`. (A) carries the key
-inside the script; (B) uses the key file `key_fetch_command` downloads. The baked `lava-ws-proxy` copy
+python3-websockets`; anywhere: `pip install websockets`), and `ssh`. (A) fetches the key
+when the script first runs; (B) uses the key file `key_fetch_command` downloads. The baked `lava-ws-proxy` copy
 runs inside the job containers; the server serves the generic script at
 **`<mcp>/gateway-proxy`**. The single source for the script is
 [`lava_mcp/wsproxy.py`](../lava_mcp/wsproxy.py).
@@ -194,10 +197,10 @@ sequenceDiagram
     Human->>MCP: attach_shell(session_id)
     Note over MCP: mint ephemeral human key,<br/>authorise it at the gateway AND in the container
     MCP->>Board: append human key to authorized_keys<br/>(over the session)
-    MCP-->>Human: fetch_command (one-time URL) + ssh_config (ProxyJump)
-    Human->>MCP: GET /mcp/connect/<ticket> (script with the key, served once)
+    MCP-->>Human: connect_script (no key) + ssh_config (ProxyJump)
+    Human->>MCP: python3 connect_script: GET /mcp/connect/<ticket> (key, served once)
 
-    Human->>MCP: python3 connect script (wss via lava-ws-proxy, human key)
+    Human->>MCP: connect (wss via lava-ws-proxy, human key)
     Note over MCP: human role — allow direct-tcpip to<br/>127.0.0.1:reverse_port only
     MCP->>Board: tunnel to the container sshd
     Human->>Board: authenticate as root (human key) → PTY

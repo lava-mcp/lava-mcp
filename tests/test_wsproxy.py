@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -45,12 +46,11 @@ def test_no_websocat_left_in_image_build_inputs() -> None:
         assert "ProxyCommand=lava-ws-proxy" in text, rel
 
 
-def test_build_connect_script_embeds_key_and_both_modes() -> None:
-    key = "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET\n-----END OPENSSH PRIVATE KEY-----\n"
+def test_build_connect_script_holds_no_key_and_both_modes() -> None:
     shell = build_connect_script(
         kind="shell",
         ws_url="wss://h/mcp/gateway-ssh",
-        private_key=key,
+        key_url="https://h/mcp/connect/TICKET1",
         session_id="s1",
         reverse_port=22001,
         container_user="root",
@@ -58,20 +58,17 @@ def test_build_connect_script_embeds_key_and_both_modes() -> None:
     console = build_connect_script(
         kind="console",
         ws_url="wss://h/mcp/gateway-ssh",
-        private_key=key,
+        key_url="https://h/mcp/connect/TICKET2",
         session_id="c1",
         reverse_port=22002,
         gateway_host="gw.example",
     )
-    import base64
-
     for src in (shell, console):
         compile(src, "connect", "exec")
         assert '"--proxy" in sys.argv' in src  # self-invoked ProxyCommand mode
         assert 'os.execvp("ssh"' in src  # launches ssh
-        # the raw key is NOT in cleartext; it's base64-embedded and decoded at runtime
-        assert "SECRET" not in src
-        assert base64.b64encode(key.encode()).decode() in src
+        assert "PRIVATE" not in src  # no key, only where to fetch it
+    assert "KEY_URL = 'https://h/mcp/connect/TICKET1'" in shell
     assert "ProxyJump gw" in shell  # shell hops gateway -> board
     # console is a single ssh -W hop; session@host is assembled at runtime from the
     # embedded constants
@@ -146,3 +143,62 @@ def test_proxy_relays_stdio_over_websocket(tmp_path) -> None:
         proc.kill()
         proc.wait(timeout=5)
         server.shutdown()
+
+
+def test_connect_script_fetches_its_key_once_and_reuses_it(tmp_path) -> None:
+    import http.server
+    import stat
+
+    served = []
+
+    class KeyHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            """Serve the fake key the first time only, like a one-time ticket."""
+            served.append(self.path)
+            if len(served) > 1:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"FAKE KEY\n")
+
+        def log_message(self, *args):
+            """Keep the test output quiet."""
+
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), KeyHandler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake_ssh = bindir / "ssh"
+    fake_ssh.write_text("#!/bin/sh\necho ssh-called\n")
+    fake_ssh.chmod(0o755)
+    script = tmp_path / "lava-console-c1.py"
+    script.write_text(
+        build_connect_script(
+            kind="console",
+            ws_url="wss://h/mcp/gateway-ssh",
+            key_url=f"http://127.0.0.1:{httpd.server_port}/mcp/connect/T",
+            session_id="c1",
+            reverse_port=22002,
+            gateway_host="gw.example",
+        )
+    )
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}"}
+    try:
+        for _ in range(2):  # the rerun must not need the spent URL
+            run = subprocess.run(
+                [sys.executable, str(script)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert run.returncode == 0, run.stderr
+            assert "ssh-called" in run.stdout
+    finally:
+        httpd.shutdown()
+    key = tmp_path / "lava-console-c1.py.key"
+    assert key.read_text() == "FAKE KEY\n"
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    assert served == ["/mcp/connect/T"]

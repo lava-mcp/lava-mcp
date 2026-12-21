@@ -21,8 +21,6 @@ Two forms, both built from the one relay core (``_RELAY_SRC``):
 
 from __future__ import annotations
 
-import base64
-
 # The relay core, shared verbatim by both forms. ``_run_relay(url)`` connects to the
 # WebSocket and pipes this process's stdin/stdout to it as binary frames, exiting hard
 # when either side ends (os.write to fd 1 is unbuffered, so received data is already
@@ -126,30 +124,31 @@ def build_connect_script(
     *,
     kind: str,
     ws_url: str,
-    private_key: str,
+    key_url: str,
     session_id: str,
     reverse_port: int,
     container_user: str | None = None,
     gateway_host: str | None = None,
 ) -> str:
-    """Generate a self-contained, per-session connect script that embeds the ssh key.
+    """Generate a per-session connect script that fetches its ssh key when run.
 
     ``kind`` is ``"shell"`` (ProxyJump into the board container's sshd — needs
     ``container_user``) or ``"console"`` (``ssh -W`` to the reverse port — needs
     ``gateway_host``). Run ``python3 <file>`` and it opens the connection; it re-invokes
-    itself as the ProxyCommand (``--proxy``) to run the relay. The embedded key makes the
-    file secret, so it is only ever returned over the authenticated MCP channel.
+    itself as the ProxyCommand (``--proxy``) to run the relay. The script holds no key:
+    on its first run it downloads the key once from ``key_url`` (a one-time URL) and
+    keeps it next to itself, owner-only, so later runs reuse it.
     """
-    key_b64 = base64.b64encode(private_key.encode()).decode()
     head = (
         "#!/usr/bin/env python3\n"
-        '"""lava-mcp one-shot connect for session %s (%s).\n'
+        '"""lava-mcp connect for session %s (%s).\n'
         "\n"
-        "THIS FILE EMBEDS AN EPHEMERAL SSH PRIVATE KEY — treat it as a secret and\n"
-        "delete it when done. Run it to open the %s:\n"
+        "Run it to open the %s:\n"
         "    python3 <thisfile>\n"
-        "Needs python3, the `websockets` package (apt install python3-websockets, or\n"
-        "pip install websockets) and the `ssh` client.\n"
+        "The first run downloads this session's short-lived ssh key from a one-time\n"
+        "URL and saves it next to this file as <thisfile>.key (owner-only). Delete\n"
+        "both when done. Needs python3, the `websockets` package (apt install\n"
+        "python3-websockets, or pip install websockets) and the `ssh` client.\n"
         '"""\n'
         % (session_id, kind, "board shell" if kind == "shell" else "serial console")
     )
@@ -159,7 +158,7 @@ def build_connect_script(
         f"REVERSE_PORT = {int(reverse_port)}\n"
         f"CONTAINER_USER = {container_user!r}\n"
         f"GATEWAY_HOST = {gateway_host!r}\n"
-        f'PRIVATE_KEY_B64 = "{key_b64}"\n'
+        f"KEY_URL = {key_url!r}\n"
     )
     # proxy mode first: when ssh invokes this file as its ProxyCommand, run the relay
     # against the embedded URL and nothing else.
@@ -171,15 +170,27 @@ def build_connect_script(
     )
     if kind == "shell":
         launcher = r"""
-import base64
 import os
+import sys
+import urllib.error
+import urllib.request
+
+keypath = os.path.abspath(sys.argv[0]) + ".key"
+if not os.path.exists(keypath):
+    try:
+        with urllib.request.urlopen(KEY_URL, timeout=30) as resp:
+            key = resp.read()
+    except urllib.error.URLError as exc:
+        sys.exit(
+            "lava-connect: cannot fetch the session key (%s). The URL works once and "
+            "only for a few minutes: call attach again for a fresh script." % exc
+        )
+    keyfd = os.open(keypath, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.write(keyfd, key)
+    os.close(keyfd)
+self = os.path.abspath(sys.argv[0])
 import tempfile
 
-keyfd, keypath = tempfile.mkstemp(prefix="lava-key-")
-os.write(keyfd, base64.b64decode(PRIVATE_KEY_B64))
-os.close(keyfd)
-os.chmod(keypath, 0o600)
-self = os.path.abspath(sys.argv[0])
 conf = (
     "Host gw\n"
     "    User %s\n" % SESSION +
@@ -203,14 +214,24 @@ os.execvp("ssh", ["ssh", "-F", confpath, "board"])
 """
     else:
         launcher = r"""
-import base64
 import os
-import tempfile
+import sys
+import urllib.error
+import urllib.request
 
-keyfd, keypath = tempfile.mkstemp(prefix="lava-key-")
-os.write(keyfd, base64.b64decode(PRIVATE_KEY_B64))
-os.close(keyfd)
-os.chmod(keypath, 0o600)
+keypath = os.path.abspath(sys.argv[0]) + ".key"
+if not os.path.exists(keypath):
+    try:
+        with urllib.request.urlopen(KEY_URL, timeout=30) as resp:
+            key = resp.read()
+    except urllib.error.URLError as exc:
+        sys.exit(
+            "lava-connect: cannot fetch the session key (%s). The URL works once and "
+            "only for a few minutes: call attach again for a fresh script." % exc
+        )
+    keyfd = os.open(keypath, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.write(keyfd, key)
+    os.close(keyfd)
 self = os.path.abspath(sys.argv[0])
 os.execvp("ssh", [
     "ssh", "-i", keypath,
