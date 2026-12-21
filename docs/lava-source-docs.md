@@ -23,8 +23,13 @@ The container image ships `git` for this.
 
 ## How the mirror works
 
-`read_lava_docs` is only offered when `LAVA_SOURCE_REPO` is set — with no source
-configured there is nothing to read, and the server doesn't tell agents to read docs.
+With `LAVA_SOURCE_REPO` set, `read_lava_docs` reads from a local mirror, as below.
+Without it (typical for local stdio use) it reads files one at a time from the
+GitLab project in `LAVA_DOCS_FALLBACK` (upstream LAVA by default) over the GitLab
+API. The ref is the instance's own commit if that project has it, else the release
+the version starts with, else `master`, and an answer from anything but the exact
+commit carries a `note` saying so. Set `LAVA_DOCS_FALLBACK=` to turn this off; then
+`read_lava_docs` isn't offered and the server doesn't tell agents to read docs.
 
 A background daemon thread ([`lava_mcp/source.py`](../lava_mcp/source.py)):
 

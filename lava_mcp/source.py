@@ -14,12 +14,16 @@ fetch and no directory traversal over a git-host API.
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Callable
+from urllib.parse import quote, urlparse
+
+import requests
 
 logger = logging.getLogger("lava_mcp")
 
@@ -206,3 +210,136 @@ class LavaSourceMirror:
                 if p.is_file() and ".git/" not in f"{p.relative_to(self.dir)}/"
             )
         return {"dir": relpath.rstrip("/"), "ref": self._ref, "files": files}
+
+
+# How long a resolved ref is reused before the instance version is read again.
+_REMOTE_REF_TTL = 600.0
+_RELEASE = re.compile(r"^(\d{4}\.\d{2}(?:\.\d+)?)")
+
+
+class RemoteLavaDocs:
+    """Reads LAVA docs and source straight from a GitLab project, for when no local
+    mirror is configured (e.g. running locally over stdio).
+
+    The ref follows the instance's version: the exact commit if the project has it,
+    else the release it is based on, else the default branch. Each answer says which
+    ref it came from and whether that is the exact deployed one.
+    """
+
+    def __init__(
+        self,
+        *,
+        project_url: str,
+        version_fn: Callable[[], str],
+        ref_from_version: Callable[[object], str],
+        timeout: float = 30.0,
+    ) -> None:
+        parsed = urlparse(project_url.rstrip("/").removesuffix(".git"))
+        self.project = parsed.path.strip("/")
+        self.api = (
+            f"{parsed.scheme}://{parsed.netloc}/api/v4/projects/"
+            + quote(self.project, safe="")
+        )
+        self._version_fn = version_fn
+        self._ref_from_version = ref_from_version
+        self.timeout = timeout
+        self._http = requests.Session()
+        self._lock = threading.Lock()
+        self._ref: str | None = None
+        self._exact = False
+        self._resolved_at = 0.0
+
+    def ensure_started(self) -> None:
+        """Nothing runs in the background; refs are resolved on first read."""
+
+    @property
+    def ready(self) -> bool:
+        return True
+
+    @property
+    def ref(self) -> str | None:
+        return self._ref
+
+    def _get(self, endpoint: str, **params: object) -> requests.Response:
+        return self._http.get(self.api + endpoint, params=params, timeout=self.timeout)
+
+    def _has_ref(self, ref: str) -> bool:
+        try:
+            return self._get(f"/repository/commits/{quote(ref, safe='')}").ok
+        except requests.RequestException:
+            return False
+
+    def _resolve(self) -> tuple[str, bool]:
+        with self._lock:
+            if self._ref and time.monotonic() - self._resolved_at < _REMOTE_REF_TTL:
+                return self._ref, self._exact
+            version = self._version_fn()
+            exact = self._ref_from_version(version)
+            release = _RELEASE.match(version.strip())
+            candidates = [(exact, True)]
+            if release:
+                candidates.append((release.group(1), False))
+            candidates.append(("master", False))
+            for ref, is_exact in candidates:
+                if ref and self._has_ref(ref):
+                    self._ref, self._exact = ref, is_exact
+                    break
+            else:
+                self._ref, self._exact = "master", False
+            self._resolved_at = time.monotonic()
+            return self._ref, self._exact
+
+    def _answer(self, body: dict, ref: str, exact: bool) -> dict:
+        body["ref"] = ref
+        if not exact:
+            body["note"] = (
+                f"from {self.project} at {ref}, not the exact build this instance runs"
+            )
+        return body
+
+    def read(self, relpath: str) -> dict:
+        rel = (relpath or "").strip().lstrip("/").split("#", 1)[0]
+        if not rel or "\0" in rel or ".." in rel.split("/"):
+            return {"error": f"invalid path: {relpath!r}"}
+        ref, exact = self._resolve()
+        try:
+            resp = self._get(
+                f"/repository/files/{quote(rel, safe='')}/raw", ref=ref
+            )
+        except requests.RequestException as exc:
+            return {"error": f"read failed: {exc}"}
+        if resp.status_code == 404:
+            return {"error": f"not found at ref {ref}: {rel}"}
+        if not resp.ok:
+            return {"error": f"read failed: HTTP {resp.status_code}"}
+        return self._answer({"path": rel, "text": resp.text}, ref, exact)
+
+    def list(self, relpath: str) -> dict:
+        rel = (relpath or "").strip().strip("/")
+        if "\0" in rel or ".." in rel.split("/"):
+            return {"error": f"invalid path: {relpath!r}"}
+        ref, exact = self._resolve()
+        files: list[str] = []
+        page: str | None = "1"
+        try:
+            while page and len(files) < _REMOTE_LIST_MAX:
+                resp = self._get(
+                    "/repository/tree",
+                    path=rel,
+                    ref=ref,
+                    recursive="true",
+                    per_page=100,
+                    page=page,
+                )
+                if not resp.ok:
+                    return {"error": f"not a directory at ref {ref}: {relpath}"}
+                files += [e["path"] for e in resp.json() if e.get("type") == "blob"]
+                page = resp.headers.get("X-Next-Page") or None
+        except requests.RequestException as exc:
+            return {"error": f"list failed: {exc}"}
+        if not files:
+            return {"error": f"not a directory at ref {ref}: {relpath}"}
+        return self._answer({"dir": rel, "files": sorted(files)}, ref, exact)
+
+
+_REMOTE_LIST_MAX = 5000

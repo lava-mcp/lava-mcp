@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from urllib.parse import unquote, urlsplit, urlunsplit
 from dataclasses import dataclass
 
 
@@ -19,6 +20,39 @@ def _env_list(name: str) -> tuple[str, ...]:
     if not value:
         return ()
     return tuple(item for item in value.replace(",", " ").split() if item)
+
+
+def lavacli_identity(name: str) -> tuple[str, str | None]:
+    """The (url, token) of a lavacli identity, from $XDG_CONFIG_HOME/lavacli.yaml
+    (default ~/.config/lavacli.yaml).
+
+    lavacli stores an XML-RPC ``uri`` (``https://host/RPC2``) per identity, with the
+    token either as its own key or as the password in the uri. LAVA accepts the same
+    token for REST, so the uri is reduced to the instance's base URL. Raises
+    ``ValueError`` if the file or the identity is missing.
+    """
+    import yaml
+
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    path = os.path.join(base, "lavacli.yaml")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            identities = yaml.safe_load(fh) or {}
+    except OSError as exc:
+        raise ValueError(f"cannot read {path}: {exc.strerror}") from None
+    entry = identities.get(name) if isinstance(identities, dict) else None
+    if not isinstance(entry, dict) or not entry.get("uri"):
+        raise ValueError(f"no lavacli identity {name!r} with a uri in {path}")
+    uri = urlsplit(str(entry["uri"]))
+    rpc_path = uri.path.rstrip("/")
+    if rpc_path.endswith("/RPC2"):
+        rpc_path = rpc_path[: -len("/RPC2")]
+    netloc = uri.hostname or ""
+    if uri.port:
+        netloc += f":{uri.port}"
+    url = urlunsplit((uri.scheme, netloc, rpc_path, "", ""))
+    token = entry.get("token") or (unquote(uri.password) if uri.password else None)
+    return url, (str(token) if token else None)
 
 
 def server_version() -> str:
@@ -83,6 +117,10 @@ class Config:
     # (seconds) the background poller re-reads the version and updates the checkout.
     lava_source_dir: str = ""
     lava_source_poll_interval: float = 300.0
+    # With no LAVA_SOURCE_REPO, read_lava_docs fetches files from this GitLab project
+    # instead (LAVA_DOCS_FALLBACK; empty disables). Off unless set: from_env turns it
+    # on with upstream LAVA.
+    lava_docs_fallback_url: str = ""
     # serving (hostable mode)
     transport: str = "stdio"  # "stdio" | "streamable-http"
     host: str = "127.0.0.1"
@@ -208,6 +246,9 @@ class Config:
             lava_source_repo=os.environ.get("LAVA_SOURCE_REPO", ""),
             lava_source_ref=os.environ.get("LAVA_SOURCE_REF", ""),
             lava_source_dir=os.environ.get("LAVA_SOURCE_DIR", ""),
+            lava_docs_fallback_url=os.environ.get(
+                "LAVA_DOCS_FALLBACK", "https://gitlab.com/lava/lava"
+            ),
             lava_source_poll_interval=float(
                 os.environ.get("LAVA_SOURCE_POLL_INTERVAL", "300")
             ),

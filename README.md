@@ -16,6 +16,7 @@ pip install -e .[dev]
 export LAVA_URL=https://lava.example.com
 export LAVA_TOKEN=<your-api-token>
 lava-mcp                                  # stdio, for a local MCP client
+lava-mcp -i staging                       # or use a lavacli identity
 ```
 
 For a hosted HTTPS deployment (required by the interactive, console and artifact

@@ -30,7 +30,7 @@ from .client import LavaClient, LavaError, client_from, ser2net_endpoint
 from .config import Config, server_version
 from .gateway import Gateway
 from .jobs import build_downloads_action, build_interactive_job, download_label
-from .source import LavaSourceMirror
+from .source import LavaSourceMirror, RemoteLavaDocs
 from .wsproxy import PROXY_SCRIPT, build_connect_script
 
 # The MCP endpoint path; the gateway, proxy-helper and artifact routes hang off it.
@@ -826,7 +826,16 @@ def _docs_preamble(config: Config) -> str:
     fetches the docs from that repo. With no source configured there is nothing to
     read, so we emit nothing and never tell the agent to read docs."""
     if not config.lava_source_repo:
-        return ""
+        if not config.lava_docs_fallback_url:
+            return ""
+        return (
+            "DOCUMENTATION IS AVAILABLE — the read_lava_docs tool fetches LAVA's docs "
+            f"(and source) from {config.lava_docs_fallback_url} at the ref closest to "
+            "this instance's version (each answer names the ref, and notes when it is "
+            "not the exact build). Read SELECTIVELY: list a directory such as "
+            "read_lava_docs('doc/content/technical-references/') and read only the "
+            "pages for the deploy and boot methods your job uses.\n\n"
+        )
     ref = config.lava_source_ref or "the deployed version"
     lines = [
         "DOCUMENTATION IS AVAILABLE — the read_lava_docs tool serves LAVA's docs (and "
@@ -1218,7 +1227,7 @@ def build_server(config: Config) -> MCPServer:
     # clones the repo in the background at the deployed ref; the tool only serves once
     # that clone succeeds (the mirror returns a "not ready yet" error until then), so
     # the MCP server can start before LAVA and pick the docs up on a later poll.
-    if config.lava_source_repo:
+    if config.lava_source_repo or config.lava_docs_fallback_url:
 
         def _mirror_version() -> str:
             # server-side (no request context in the poller thread): use the pinned
@@ -1229,14 +1238,22 @@ def build_server(config: Config) -> MCPServer:
             except LavaError:
                 return ""
 
-        _source_mirror = LavaSourceMirror(
-            repo=config.lava_source_repo,
-            explicit_ref=config.lava_source_ref,
-            clone_dir=config.lava_source_dir or None,
-            version_fn=_mirror_version,
-            ref_from_version=_ref_from_version,
-            poll_interval=config.lava_source_poll_interval,
-        )
+        _source_mirror: LavaSourceMirror | RemoteLavaDocs
+        if config.lava_source_repo:
+            _source_mirror = LavaSourceMirror(
+                repo=config.lava_source_repo,
+                explicit_ref=config.lava_source_ref,
+                clone_dir=config.lava_source_dir or None,
+                version_fn=_mirror_version,
+                ref_from_version=_ref_from_version,
+                poll_interval=config.lava_source_poll_interval,
+            )
+        else:
+            _source_mirror = RemoteLavaDocs(
+                project_url=config.lava_docs_fallback_url,
+                version_fn=lambda: config.lava_source_ref or _mirror_version(),
+                ref_from_version=_ref_from_version,
+            )
         _source_mirror.ensure_started()
         mcp._lava_source_mirror = _source_mirror  # type: ignore[attr-defined]
 
