@@ -13,6 +13,7 @@ import asyncio
 import base64
 import logging
 import re
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlparse
 
@@ -20,16 +21,23 @@ import yaml
 
 logger = logging.getLogger("lava_mcp")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from .artifacts import ArtifactError, ArtifactStore
 from .bugs import BugReportError, BugReportStore
 from .client import LavaClient, LavaError, client_from, ser2net_endpoint
-from .config import Config
+from .config import Config, server_version
 from .gateway import Gateway
 from .jobs import build_downloads_action, build_interactive_job, download_label
 from .source import LavaSourceMirror
 from .wsproxy import PROXY_SCRIPT, build_connect_script
+
+# The MCP endpoint path; the gateway, proxy-helper and artifact routes hang off it.
+MCP_PATH = "/mcp"
+
+# Headers of the HTTP request being served, for per-client X-Lava-Url/X-Lava-Token.
+# Set by build_http_app's middleware; None on stdio, which uses the server's config.
+_request_headers: ContextVar[Any] = ContextVar("lava_mcp_request_headers", default=None)
 
 # The interactive gateway is WebSocket-only: the dial-out containers and human
 # clients reach it exclusively over wss://.../gateway-ssh (via the lava-ws-proxy
@@ -876,7 +884,7 @@ def _token_names_only(rows: Any) -> list[dict]:
 
 
 def _register_artifact_routes(
-    mcp: FastMCP, config: Config, artifacts: ArtifactStore
+    mcp: MCPServer, config: Config, artifacts: ArtifactStore
 ) -> None:
     """Mount the artifact PUT (upload) / GET (fetch) routes on the MCP app.
 
@@ -952,7 +960,7 @@ def _register_artifact_routes(
     async def _endpoint(request: Any) -> Any:
         return await (_put(request) if request.method == "PUT" else _get(request))
 
-    base = mcp.settings.streamable_http_path.rstrip("/") + "/artifacts"
+    base = MCP_PATH + "/artifacts"
     for path in (
         f"{base}/{{artifact_id}}",
         f"{base}/{{artifact_id}}/{{filename:path}}",
@@ -962,8 +970,8 @@ def _register_artifact_routes(
         )
 
 
-def build_server(config: Config) -> FastMCP:
-    """Create a FastMCP server exposing LAVA operations as tools.
+def build_server(config: Config) -> MCPServer:
+    """Create an MCP server exposing LAVA operations as tools.
 
     Read/observe tools are always registered. Write tools are registered unless
     ``read_only``. Interactive board-session tools are registered when the SSH
@@ -982,18 +990,15 @@ def build_server(config: Config) -> FastMCP:
         )
 
     # NOTE: the gateway is a process-lifetime singleton running in its own thread.
-    # It is deliberately NOT started/stopped via the FastMCP lifespan: in stateful
+    # It is deliberately NOT started/stopped via the MCP server lifespan: in stateful
     # streamable-HTTP the lifespan tears down per session, which would stop the
     # gateway's event loop while its listening socket stays open (handshakes then
     # hang). The gateway tools call ensure_started(); the daemon thread exits with
     # the process.
-    mcp = FastMCP(
+    mcp = MCPServer(
         "lava",
         instructions=_docs_preamble(config) + _SERVER_INSTRUCTIONS,
-        host=config.host,
-        port=config.port,
-        json_response=config.json_response,
-        stateless_http=config.stateless_http,
+        version=server_version(),
     )
 
     if gateway is not None:
@@ -1007,8 +1012,8 @@ def build_server(config: Config) -> FastMCP:
             await asyncio.to_thread(gateway.ensure_started)
             await gateway.bridge_websocket(websocket)
 
-        ws_path = mcp.settings.streamable_http_path.rstrip("/") + "/gateway-ssh"
-        # FastMCP folds _custom_starlette_routes into the Starlette app it builds for
+        ws_path = MCP_PATH + "/gateway-ssh"
+        # MCPServer folds _custom_starlette_routes into the Starlette app it builds for
         # the streamable-HTTP transport; a WebSocketRoute rides along fine (the list is
         # typed for HTTP Routes, but Starlette's router accepts WebSocketRoute too).
         mcp._custom_starlette_routes.append(
@@ -1030,7 +1035,7 @@ def build_server(config: Config) -> FastMCP:
                 headers={"Content-Disposition": 'inline; filename="lava-ws-proxy"'},
             )
 
-        proxy_path = mcp.settings.streamable_http_path.rstrip("/") + "/gateway-proxy"
+        proxy_path = MCP_PATH + "/gateway-proxy"
         mcp._custom_starlette_routes.append(
             Route(proxy_path, _gateway_proxy_endpoint, methods=["GET"])
         )
@@ -1039,7 +1044,7 @@ def build_server(config: Config) -> FastMCP:
 
     artifacts: ArtifactStore | None = None
     if config.artifacts_enabled:
-        base_url = _artifact_base_url(config, mcp.settings.streamable_http_path)
+        base_url = _artifact_base_url(config, MCP_PATH)
         if not base_url:
             logger.warning(
                 "artifacts enabled but no base URL resolvable; set "
@@ -1069,13 +1074,7 @@ def build_server(config: Config) -> FastMCP:
 
     def client() -> LavaClient:
         """Resolve the LAVA client for the current request (per-client creds)."""
-        request = None
-        try:
-            request = mcp.get_context().request_context.request
-        except (LookupError, AttributeError, ValueError):
-            request = None
-        headers = request.headers if request is not None else None
-        return client_from(config, headers)
+        return client_from(config, _request_headers.get())
 
     def require_user(allow: tuple[str, ...]) -> str:
         """Resolve the caller's LAVA user (via whoami) and enforce ``allow``.
@@ -2448,3 +2447,28 @@ def build_server(config: Config) -> FastMCP:
             return {"purged": True, "bug_id": bug_id}
 
     return mcp
+
+
+def build_http_app(mcp: MCPServer, config: Config) -> Any:
+    """The streamable-HTTP ASGI app for ``mcp``, with request headers made visible
+    to the tools (see ``_request_headers``)."""
+    from starlette.datastructures import Headers
+
+    app = mcp.streamable_http_app(
+        streamable_http_path=MCP_PATH,
+        host=config.host,
+        json_response=config.json_response,
+        stateless_http=config.stateless_http,
+    )
+
+    async def _with_headers(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+        token = _request_headers.set(Headers(scope=scope))
+        try:
+            await app(scope, receive, send)
+        finally:
+            _request_headers.reset(token)
+
+    return _with_headers

@@ -7,10 +7,10 @@ import logging
 import os
 import sys
 from collections.abc import Sequence
-from typing import Literal, cast
+
 
 from .config import Config
-from .server import build_server
+from .server import build_http_app, build_server
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -149,7 +149,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     server = build_server(config)
-    server.run(transport=cast(Literal["stdio", "streamable-http"], config.transport))
+    if config.transport == "stdio":
+        server.run(transport="stdio")
+    else:
+        import uvicorn
+
+        uvicorn.run(build_http_app(server, config), host=config.host, port=config.port)
     return 0
 
 

@@ -888,7 +888,7 @@ def _call_close(server: Any, session_id: str) -> Any:
     content = asyncio.run(
         server.call_tool("close_board_session", {"session_id": session_id})
     )
-    return json.loads(content[0].text)
+    return json.loads(content.content[0].text)
 
 
 @responses.activate
@@ -942,7 +942,7 @@ def test_open_console_session_asks_for_personal_visibility(
         "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
     )
     content = asyncio.run(server.call_tool("open_console_session", {}))
-    out = json.loads(content[0].text)
+    out = json.loads(content.content[0].text)
     assert "SESSION_PRIVATE_KEY_B64" in out["job_environment"]
     assert out["add_to_job"]["step_2_visibility"] == "personal"
 
@@ -1072,7 +1072,7 @@ def test_list_board_sessions_drops_sessions_whose_job_finished(
     responses.get(f"{api}/43/", json={"id": 43, "state": "Running"})
     responses.get(f"{api}/44/", status=404)
     content = asyncio.run(server.call_tool("list_board_sessions", {}))
-    listed = {json.loads(c.text)["session_id"] for c in content}
+    listed = {json.loads(c.text)["session_id"] for c in content.content}
     assert listed == {live.session_id, unknown.session_id}
     assert gw.manager.get(ended.session_id) is None
     assert gw.manager.get(console.session_id) is None
@@ -1121,7 +1121,7 @@ def test_attach_console_finds_the_job_by_session_id(
     content = asyncio.run(
         server.call_tool("attach_console", {"session_id": session.session_id})
     )
-    out = json.loads(content[0].text)
+    out = json.loads(content.content[0].text)
     assert session.job_id == 77
     assert pushed == [("ser2net", "7002")]
     assert out["console_wired"] is True and "console_note" not in out
@@ -1140,7 +1140,7 @@ def test_attach_console_says_when_the_console_is_not_wired(
     content = asyncio.run(
         server.call_tool("attach_console", {"session_id": session.session_id})
     )
-    out = json.loads(content[0].text)
+    out = json.loads(content.content[0].text)
     assert pushed == [] and session.job_id is None
     assert out["console_wired"] is False
     assert "pass job_id" in out["console_note"]
@@ -1157,7 +1157,7 @@ def test_attach_console_not_wired_until_the_proxy_dials_in(
     content = asyncio.run(
         server.call_tool("attach_console", {"session_id": session.session_id})
     )
-    out = json.loads(content[0].text)
+    out = json.loads(content.content[0].text)
     assert out["console_wired"] is False
     assert "not dialled in" in out["console_note"]
 
@@ -1181,7 +1181,7 @@ def test_check_console_ready_wires_before_the_log_exists(
             "check_console_ready", {"job_id": 77, "session_id": session.session_id}
         )
     )
-    out = json.loads(content[0].text)
+    out = json.loads(content.content[0].text)
     assert out["ready"] is False
     assert pushed == [("ser2net", "7002")]
     assert out["console_note"] == "console proxy wired to ser2net:7002"
@@ -1207,7 +1207,7 @@ def test_check_console_ready_marks_the_console_writable(
             "check_console_ready", {"job_id": 77, "session_id": session.session_id}
         )
     )
-    assert json.loads(content[0].text)["ready"] is True
+    assert json.loads(content.content[0].text)["ready"] is True
     assert session.console_writable is True and pushed == [("ser2net", "7002")]
 
 
@@ -1259,7 +1259,7 @@ def test_open_console_session_pins_the_proxy(monkeypatch: pytest.MonkeyPatch) ->
         "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
     )
     content = asyncio.run(server.call_tool("open_console_session", {}))
-    out = json.loads(content[0].text)
+    out = json.loads(content.content[0].text)
     assert out["job_environment"]["SER2NET_PROXY_TAG"] == "sha-abc123"
     action = yaml.safe_load(out["add_to_job"]["step_1_services_action"])
     assert action[0]["test"]["services"][0]["revision"] == "abc123"
