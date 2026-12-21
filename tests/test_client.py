@@ -474,3 +474,52 @@ def test_configuration_of_a_queued_job_raises(client: LavaClient) -> None:
     responses.get(BASE + "jobs/7/", json={"id": 7, "state": "Submitted"})
     with pytest.raises(LavaError, match="not started"):
         client.get_job_configuration(7)
+
+
+@responses.activate
+def test_find_job_errors(client: LavaClient) -> None:
+    log = "\n".join(
+        [
+            '- {"dt": "t0", "lvl": "info", "msg": "start"}',
+            '- {"dt": "t1", "lvl": "error", "msg": "boom"}',
+            "- {dt: t2, lvl: exception, msg: crash}",
+            "not a log line",
+        ]
+    )
+    responses.get(
+        BASE + "jobs/7/",
+        json={"id": 7, "state": "Finished", "health": "Incomplete",
+              "failure_comment": "bad"},
+    )
+    responses.get(BASE + "jobs/7/logs/", body=log)
+    responses.get(
+        BASE + "jobs/7/tests/",
+        json={"count": 1, "results": [{"id": 3, "name": "t", "suite": 9}]},
+    )
+    responses.get(BASE + "jobs/7/suites/", json={"count": 1, "results": [{"id": 9, "name": "0_smoke"}]})
+    out = client.find_job_errors(7)
+    assert out["error_count"] == 2
+    assert [e["line"] for e in out["errors"]] == [1, 2]
+    assert out["failed_tests"] == [{"suite": "0_smoke", "name": "t", "id": 3}]
+    assert out["failure_comment"] == "bad"
+    tests_call = [c for c in responses.calls if "/tests/" in c.request.url][0]
+    assert tests_call.request.params["result"] == "fail"
+
+
+@responses.activate
+def test_job_stats(client: LavaClient) -> None:
+    counts = {"Complete": 8, "Incomplete": 2, "Canceled": 0}
+
+    def jobs(request):
+        p = request.params
+        assert p["requested_device_type__name"] == "qemu"
+        if p.get("state") == "Finished":
+            assert "end_time__gt" in p
+            return 200, {}, '{"count": %d, "results": []}' % counts[p["health"]]
+        return 200, {}, '{"count": 1, "results": []}'
+
+    responses.add_callback(responses.GET, BASE + "jobs/", callback=jobs)
+    out = client.job_stats(device_type="qemu")
+    assert out["finished"] == counts
+    assert out["complete_rate"] == 0.8
+    assert out["queued"] == 1 and out["running"] == 1

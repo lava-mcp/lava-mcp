@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
 import time
+from collections.abc import Mapping
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urljoin
 
@@ -12,6 +14,25 @@ import requests
 import yaml
 
 from .config import Config
+
+
+# Log levels find_job_errors reports.
+_ERROR_LEVELS = ("error", "exception")
+
+
+def _log_entry(line: str) -> dict[str, Any] | None:
+    """One LAVA log line (``- {"dt": ..., "lvl": ..., "msg": ...}``) as a dict."""
+    if not line.startswith("- "):
+        return None
+    text = line[2:]
+    try:
+        entry = json.loads(text)
+    except ValueError:
+        try:
+            entry = yaml.safe_load(text)
+        except yaml.YAMLError:
+            return None
+    return entry if isinstance(entry, dict) else None
 
 
 # Bounds the log-length probe on instances without logs/count/.
@@ -297,6 +318,101 @@ class LavaClient:
 
     def get_job_results(self, job_id: int | str, limit: int = 200) -> dict[str, Any]:
         return self._list(f"jobs/{job_id}/tests/", limit)
+
+    def find_job_errors(self, job_id: int | str, limit: int = 50) -> dict[str, Any]:
+        """Where a job went wrong: its failure comment, error and exception log
+        entries (with their line numbers), and failed test cases by suite."""
+        job = self.get_job(job_id)
+        errors: list[dict[str, Any]] = []
+        error_count = 0
+        log = ""
+        try:
+            log = self.get_job_logs(job_id)
+        except LavaError as exc:
+            if exc.status != 404:
+                raise
+        for line_no, line in enumerate(log.splitlines()):
+            entry = _log_entry(line)
+            if entry is None or entry.get("lvl") not in _ERROR_LEVELS:
+                continue
+            error_count += 1
+            if len(errors) < limit:
+                errors.append(
+                    {
+                        "line": line_no,
+                        "dt": entry.get("dt"),
+                        "lvl": entry.get("lvl"),
+                        "msg": entry.get("msg"),
+                    }
+                )
+        failed = self._list(f"jobs/{job_id}/tests/", limit, result="fail")
+        suites = {
+            s.get("id"): s.get("name")
+            for s in self._list(f"jobs/{job_id}/suites/", 500)["results"]
+        }
+        return {
+            "job_id": job.get("id", job_id),
+            "state": job.get("state"),
+            "health": job.get("health"),
+            "failure_comment": job.get("failure_comment"),
+            "error_count": error_count,
+            "errors": errors,
+            "failed_test_count": failed["count"],
+            "failed_tests": [
+                {
+                    "suite": suites.get(t.get("suite"), t.get("suite")),
+                    "name": t.get("name"),
+                    "id": t.get("id"),
+                }
+                for t in failed["results"]
+            ],
+        }
+
+    def job_stats(
+        self,
+        hours: float = 24,
+        device_type: str | None = None,
+        device: str | None = None,
+        submitter: str | None = None,
+        health_check: bool | None = None,
+    ) -> dict[str, Any]:
+        """Job counts: what is queued and running now, and how the jobs that
+        finished in the last ``hours`` ended."""
+        filters: dict[str, Any] = {}
+        if device_type:
+            filters["requested_device_type__name"] = device_type
+        if device:
+            filters["actual_device__hostname__in"] = device
+        if submitter:
+            filters["submitter__username"] = submitter
+        if health_check is not None:
+            filters["health_check"] = str(health_check).lower()
+
+        def count(**extra: Any) -> int | None:
+            return self._list("jobs/", 1, **filters, **extra)["count"]
+
+        since = datetime.now(timezone.utc) - timedelta(hours=hours)
+        finished = {
+            health: count(state="Finished", health=health, end_time__gt=since.isoformat())
+            for health in ("Complete", "Incomplete", "Canceled")
+        }
+        total = sum(n or 0 for n in finished.values())
+        return {
+            "filters": {
+                "device_type": device_type,
+                "device": device,
+                "submitter": submitter,
+                "health_check": health_check,
+            },
+            "queued": count(state__in="Submitted,Scheduling,Scheduled"),
+            "running": count(state__in="Running,Canceling"),
+            "finished_since": since.isoformat(),
+            "finished": finished,
+            "complete_rate": round(finished["Complete"] / total, 3) if total else None,
+        }
+
+    def list_tags(self, limit: int = 200, **filters: Any) -> dict[str, Any]:
+        return self._list("tags/", limit, **filters)
 
     # -- dashboards ---------------------------------------------------------
     # Queue, running and lab health come from plain v0.2 calls where the

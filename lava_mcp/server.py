@@ -994,6 +994,9 @@ _TOOL_INFO: dict[str, tuple[str, str]] = {
     "get_job_log_count": ("Count job log lines", "read"),
     "get_job_configuration": ("Get job configuration", "read"),
     "get_job_results": ("Get job results", "read"),
+    "find_job_errors": ("Find job errors", "read"),
+    "get_job_stats": ("Job statistics", "read"),
+    "list_tags": ("List tags", "read"),
     "get_queue": ("Job queue", "read"),
     "get_running": ("Running jobs per device type", "read"),
     "get_lab_health": ("Lab health", "read"),
@@ -1456,6 +1459,40 @@ def build_server(config: Config) -> MCPServer:
     def get_job_results(job_id: int, limit: int = 200) -> Any:
         """Get a job's test-case results (pass/fail per case)."""
         return client().get_job_results(job_id, limit=limit)
+
+    @tool()
+    def find_job_errors(job_id: int, limit: int = 50) -> Any:
+        """Find where a job went wrong: its failure comment, the error and
+        exception entries in its log (with line numbers, for get_job_logs
+        start/end), and its failed test cases grouped by suite. Start here when
+        a job is Incomplete or has failures."""
+        return client().find_job_errors(job_id, limit=limit)
+
+    @tool()
+    def get_job_stats(
+        hours: float = 24,
+        device_type: str | None = None,
+        device: str | None = None,
+        submitter: str | None = None,
+        health_check: bool | None = None,
+    ) -> Any:
+        """Job counts, optionally for one device type, device or submitter, or
+        only health checks: queued and running now, and how jobs that finished in
+        the last ``hours`` ended (Complete/Incomplete/Canceled, with the complete
+        rate)."""
+        return client().job_stats(
+            hours=hours,
+            device_type=device_type,
+            device=device,
+            submitter=submitter,
+            health_check=health_check,
+        )
+
+    @tool()
+    def list_tags(limit: int = 200) -> Any:
+        """List device tags (id, name, description). Devices and jobs refer to
+        tags by id; a job's `tags:` list uses the names."""
+        return client().list_tags(limit=limit)
 
     # -- dashboards (v0.2 devicetypes/summary/, or built from listings) --
     @tool()

@@ -115,7 +115,7 @@ actually built/tested better than the definition alone.
 
 Read/observe: `whoami`, `version`, `list_devices`, `get_device`,
 `get_device_dictionary`, `get_qdl_info`, `list_device_types`, `list_workers`,
-`list_jobs`, `get_job`, `get_job_definition`, `get_job_logs` (with `tail`), `get_job_log_count`, `get_job_configuration`, `get_job_results`,
+`list_jobs`, `get_job`, `get_job_definition`, `get_job_logs` (with `tail`), `get_job_log_count`, `get_job_configuration`, `get_job_results`, `find_job_errors`, `get_job_stats`,
 `get_queue`, `get_running`, `get_lab_health`, `find_boot_template`, `validate_job`.
 
 Write (omitted with `--read-only`): `submit_job`, `cancel_job`, `resubmit_job`.
