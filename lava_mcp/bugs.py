@@ -79,6 +79,7 @@ class BugReport:
     _FIELD_NAMES = None  # populated lazily below
 
     def public_view(self) -> dict[str, Any]:
+        """The report as returned to callers, with malformed only when set."""
         data = asdict(self)
         data.pop("malformed", None)
         if self.malformed:
@@ -134,10 +135,12 @@ class BugReportStore:
         self._load()
 
     def _path(self, bug_id: str, *, archived: bool = False) -> Path:
+        """The file for a report, open or archived."""
         base = self.archive_root if archived else self.root
         return base / f"{bug_id}.json"
 
     def _load_dir(self, base: Path, status: str, into: dict[str, BugReport]) -> None:
+        """Load every report file in a directory, keeping unreadable ones as malformed."""
         for meta in base.glob("*.json"):
             text = ""
             try:
@@ -164,15 +167,18 @@ class BugReportStore:
             into[report.bug_id] = report
 
     def _load(self) -> None:
+        """Load the open and archived reports."""
         self._load_dir(self.root, STATUS_OPEN, self._reports)
         self._load_dir(self.archive_root, STATUS_RESOLVED, self._archived)
 
     def _persist(self, report: BugReport, *, archived: bool = False) -> None:
+        """Write a report to disk, open or archived."""
         payload = asdict(report)
         payload.pop("malformed", None)
         self._path(report.bug_id, archived=archived).write_text(json.dumps(payload))
 
     def _current_bytes(self) -> int:
+        """The disk space all report files use."""
         total = 0
         for base in (self.root, self.archive_root):
             for p in base.glob("*.json"):
@@ -262,6 +268,7 @@ class BugReportStore:
             return out
 
     def get(self, bug_id: str) -> BugReport | None:
+        """The open or archived report with this id, or None."""
         return self._reports.get(bug_id) or self._archived.get(bug_id)
 
     def mine(self, reporter: str) -> list[BugReport]:

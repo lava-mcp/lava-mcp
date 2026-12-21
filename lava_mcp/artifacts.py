@@ -75,6 +75,7 @@ class Artifact:
 
     @property
     def expired(self) -> bool:
+        """Whether the artifact is past its expiry time."""
         return time.time() >= self.expires
 
     def public_view(self) -> dict[str, Any]:
@@ -145,15 +146,19 @@ class ArtifactStore:
 
     # -- persistence -------------------------------------------------------
     def _meta_path(self, artifact_id: str) -> Path:
+        """The metadata file for an artifact."""
         return self.root / f"{artifact_id}.json"
 
     def _blob_path(self, artifact_id: str) -> Path:
+        """The file holding an artifact's uploaded bytes."""
         return self.root / f"{artifact_id}.blob"
 
     def _part_path(self, artifact_id: str) -> Path:
+        """The file an upload is written to before it completes."""
         return self.root / f"{artifact_id}.part"
 
     def _load(self) -> None:
+        """Reload artifact metadata from disk, skipping unreadable files."""
         for meta in self.root.glob("*.json"):
             try:
                 data = json.loads(meta.read_text())
@@ -164,10 +169,12 @@ class ArtifactStore:
             self._artifacts[art.artifact_id] = art
 
     def _pending_path(self) -> Path:
+        """The file listing LAVA tokens still to be deleted."""
         # not *.json, so _load does not take it for artifact metadata
         return self.root / "pending-token-deletions"
 
     def _load_pending(self) -> None:
+        """Reload the LAVA token deletions still to be done."""
         try:
             pairs = json.loads(self._pending_path().read_text())
             self._pending_token_deletions = {(str(o), str(n)) for o, n in pairs}
@@ -177,6 +184,7 @@ class ArtifactStore:
             logger.warning("artifact: ignoring unreadable pending token deletions")
 
     def _save_pending(self) -> None:
+        """Save the LAVA token deletions still to be done."""
         # called with self._lock held; keeps queued LAVA token deletions across a
         # restart so their tokens are not orphaned in the owner's account
         path = self._pending_path()
@@ -185,9 +193,11 @@ class ArtifactStore:
         os.replace(tmp, path)
 
     def _persist(self, art: Artifact) -> None:
+        """Write an artifact's metadata to disk."""
         self._meta_path(art.artifact_id).write_text(json.dumps(asdict(art)))
 
     def _remove_files(self, artifact_id: str) -> None:
+        """Delete an artifact's metadata, upload and partial upload files."""
         for path in (
             self._meta_path(artifact_id),
             self._blob_path(artifact_id),
@@ -299,6 +309,7 @@ class ArtifactStore:
         return art, token
 
     def get(self, artifact_id: str) -> Artifact | None:
+        """The artifact with this id, or None if unknown or expired."""
         art = self._artifacts.get(artifact_id)
         if art is None:
             return None
@@ -308,14 +319,17 @@ class ArtifactStore:
         return art
 
     def verify_token(self, art: Artifact, presented: str | None) -> bool:
+        """Whether the presented token is this artifact's."""
         if not presented:
             return False
         return hmac.compare_digest(art.token_hash, _hash_token(presented))
 
     def blob_path(self, art: Artifact) -> Path:
+        """The file holding an artifact's uploaded bytes."""
         return self._blob_path(art.artifact_id)
 
     def get_url(self, art: Artifact) -> str:
+        """The URL an artifact is downloaded from."""
         return f"{self.base_url}/{art.artifact_id}/{quote(art.filename)}"
 
     async def write_stream(
@@ -446,10 +460,12 @@ class ArtifactStore:
         return art
 
     def list_for(self, owner: str) -> list[Artifact]:
+        """The live artifacts one owner has."""
         self.reap()
         return [a for a in self._artifacts.values() if a.owner == owner]
 
     def set_lava_token_name(self, artifact_id: str, name: str) -> None:
+        """Record the name of the LAVA token registered for an artifact."""
         with self._lock:
             art = self._artifacts.get(artifact_id)
             if art is not None:
@@ -458,6 +474,7 @@ class ArtifactStore:
 
     # -- retention ---------------------------------------------------------
     def _reap_one(self, art: Artifact) -> None:
+        """Drop an artifact and queue its LAVA token for deletion."""
         with self._lock:
             self._artifacts.pop(art.artifact_id, None)
             self._remove_files(art.artifact_id)
@@ -490,4 +507,5 @@ class ArtifactStore:
 
 
 def _hash_token(token: str) -> str:
+    """The SHA-256 hex digest of a token, which is what the store keeps."""
     return hashlib.sha256(token.encode()).hexdigest()
