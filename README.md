@@ -65,6 +65,12 @@ Read/observe: `whoami`, `version`, `list_devices`, `get_device`,
 
 Write (omitted with `--read-only`): `submit_job`, `cancel_job`, `resubmit_job`.
 
+Admin (only with `--admin-tools`, never with `--read-only`): `get_admin_file` and
+`set_admin_file` for device dictionaries, device-type templates and health checks,
+and worker dispatcher config and env; `set_device_health`, `set_worker_health`.
+`set_admin_file` takes the sha256 `get_admin_file` returned and writes nothing if the
+file has changed since.
+
 Interactive board sessions (hosted gateway mode): `open_board_session`, `run_in_session`,
 `attach_shell`, `run_device_command`, `close_board_session`, `list_board_sessions`.
 

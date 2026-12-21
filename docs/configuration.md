@@ -13,6 +13,7 @@ See [`.env.example`](../.env.example) for a commented starting point.
 | `LAVA_IDENTITY` | `--identity`, `-i` | (none) | A lavacli identity from `$XDG_CONFIG_HOME/lavacli.yaml` (default `~/.config/lavacli.yaml`) supplying the URL and token. With no URL set, stdio tries `default`. An explicit `--url`/`--token` wins, and the identity's token is only used for its own instance. |
 | `LAVA_API_VERSION` | `--api-version` | `v0.2` | REST version. The queue, running and lab-health tools use v0.2 `devicetypes/summary/` where the instance has it, and otherwise build the same figures from job and device listings. |
 | `LAVA_MCP_READ_ONLY` | `--read-only` | `false` | Hide write tools (submit/cancel/resubmit, artifact create/delete). |
+| `LAVA_MCP_ADMIN_TOOLS` | `--admin-tools` | `false` | Offer the admin write tools (`get_admin_file`, `set_admin_file`, `set_device_health`, `set_worker_health`). Never offered with `--read-only`. LAVA still checks the caller's own permissions. |
 | `LAVA_MCP_TIMEOUT` | — | `30` | LAVA HTTP client timeout (seconds). |
 
 ## Serving (hosted mode)

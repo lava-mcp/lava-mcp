@@ -51,6 +51,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--api-version", default=None, help="REST API version (default: v0.2)"
     )
     parser.add_argument(
+        "--admin-tools",
+        action="store_true",
+        help="Offer admin write tools (default: $LAVA_MCP_ADMIN_TOOLS, off).",
+    )
+    parser.add_argument(
         "--read-only",
         action="store_true",
         help="Disable write tools (submit/cancel/resubmit).",
@@ -134,6 +139,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.api_version = args.api_version
     if args.read_only:
         config.read_only = True
+    if args.admin_tools:
+        config.admin_tools = True
     if args.transport:
         config.transport = args.transport
     if args.host:

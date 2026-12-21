@@ -20,6 +20,25 @@ from .config import Config
 _ERROR_LEVELS = ("error", "exception")
 
 
+# Admin-editable files: kind -> (v0.2 path, POST field).
+ADMIN_FILES: dict[str, tuple[str, str]] = {
+    "device_dictionary": ("devices/{name}/dictionary/", "dictionary"),
+    "device_type_template": ("devicetypes/{name}/template/", "template"),
+    "device_type_health_check": ("devicetypes/{name}/health-check/", "config"),
+    "worker_dispatcher_config": ("workers/{name}/config/", "config"),
+    "worker_env": ("workers/{name}/env/", "env"),
+}
+
+
+def _admin_file(kind: str, name: str) -> tuple[str, str]:
+    if kind not in ADMIN_FILES:
+        raise ValueError(f"unknown kind {kind!r}; one of {', '.join(ADMIN_FILES)}")
+    if not name or "/" in name or name in (".", ".."):
+        raise ValueError(f"invalid name: {name!r}")
+    path, field = ADMIN_FILES[kind]
+    return path.format(name=name), field
+
+
 def _log_entry(line: str) -> dict[str, Any] | None:
     """One LAVA log line (``- {"dt": ..., "lvl": ..., "msg": ...}``) as a dict."""
     if not line.startswith("- "):
@@ -516,6 +535,38 @@ class LavaClient:
     def validate_job(self, definition: str) -> Any:
         return self._request(
             "POST", "jobs/validate/", json={"definition": definition}
+        ).json()
+
+    # -- admin files ---------------------------------------------------------
+    def get_admin_file(self, kind: str, name: str) -> str | None:
+        """The text of an admin-editable file, or None if it doesn't exist yet."""
+        path, _field = _admin_file(kind, name)
+        try:
+            return self._request("GET", path).text
+        except LavaError as exc:
+            # LAVA answers 404, or 400 "... does not have a configuration"
+            if exc.status == 404 or (
+                exc.status == 400 and "does not have" in str(exc)
+            ):
+                return None
+            raise
+
+    def set_admin_file(self, kind: str, name: str, content: str) -> Any:
+        path, field = _admin_file(kind, name)
+        return self._request("POST", path, json={field: content}).json()
+
+    def set_device_health(self, hostname: str, health: str, reason: str) -> Any:
+        return self._request(
+            "POST",
+            f"devices/{hostname}/set_health/",
+            json={"health": health, "reason": reason},
+        ).json()
+
+    def set_worker_health(self, hostname: str, health: str, reason: str) -> Any:
+        return self._request(
+            "POST",
+            f"workers/{hostname}/set_health/",
+            json={"health": health, "reason": reason},
         ).json()
 
     def submit_job(self, definition: str) -> Any:
