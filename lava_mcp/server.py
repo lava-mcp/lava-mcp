@@ -1361,7 +1361,7 @@ def build_server(config: Config) -> FastMCP:
         """Get a job's test-case results (pass/fail per case)."""
         return client().get_job_results(job_id, limit=limit)
 
-    # -- dashboards (v0.3) -------------------------------------------------
+    # -- dashboards (v0.2 devicetypes/summary/, or built from listings) --
     @mcp.tool()
     def get_queue() -> Any:
         """Get the queue of submitted jobs waiting for a device."""

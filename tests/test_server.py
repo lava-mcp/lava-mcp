@@ -557,7 +557,7 @@ def test_list_jobs_filters_submitter_by_username() -> None:
     # LAVA matches a bare submitter= against the user id (HTTP 400 for a
     # name), so the tool must send submitter__username.
     responses.get(
-        "https://lava.example/api/v0.3/jobs/",
+        "https://lava.example/api/v0.2/jobs/",
         json={"count": 0, "next": None, "results": []},
     )
     server = build_server(Config(url="https://lava.example", token="t"))
@@ -572,7 +572,7 @@ def test_find_boot_template_filters_on_requested_device_type() -> None:
     # TestJob has no device_type field, and LAVA ignores undeclared filters,
     # so the device type must go in requested_device_type.
     responses.get(
-        "https://x/api/v0.3/jobs/", json={"count": 0, "next": None, "results": []}
+        "https://x/api/v0.2/jobs/", json={"count": 0, "next": None, "results": []}
     )
     server = build_server(Config(url="https://x"))
     asyncio.run(

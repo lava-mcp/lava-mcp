@@ -6,7 +6,7 @@ query the board farm, submit and manage test jobs, open interactive sessions to 
 reach a board's serial console, serve build artifacts to jobs, and read the deployed
 LAVA's own docs and source.
 
-It is a thin client over LAVA's REST API (v0.2/v0.3); point it at any LAVA instance.
+It is a thin client over LAVA's REST API (v0.2); point it at any LAVA instance.
 
 ## Quick start
 

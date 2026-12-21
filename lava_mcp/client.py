@@ -1,8 +1,9 @@
-"""Thin synchronous client for the LAVA REST API (v0.2/v0.3)."""
+"""Thin synchronous client for the LAVA REST API (v0.2)."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+import time
 from dataclasses import replace
 from typing import Any
 from urllib.parse import urljoin
@@ -223,15 +224,103 @@ class LavaClient:
     def get_job_results(self, job_id: int | str, limit: int = 200) -> dict[str, Any]:
         return self._list(f"jobs/{job_id}/tests/", limit)
 
-    # -- dashboards (v0.3) -------------------------------------------------
-    def dashboard_queue(self) -> Any:
-        return self._get_json("dashboard/queue/")
+    # -- dashboards ---------------------------------------------------------
+    # Queue, running and lab health come from plain v0.2 calls where the
+    # instance has devicetypes/summary/ (it lands with priority ordering and
+    # the device health__in filter). Without it, the same figures are built
+    # from job and device listings.
+    def dashboard_mode(self) -> str:
+        """"summary" or "listing", probed once per instance."""
+        key = self.config.url.rstrip("/")
+        cached = _DASHBOARD_MODES.get(key)
+        if cached and time.monotonic() - cached[1] < _DASHBOARD_MODE_TTL:
+            return cached[0]
+        mode = "summary" if self._probe("devicetypes/summary/") else "listing"
+        _DASHBOARD_MODES[key] = (mode, time.monotonic())
+        return mode
+
+    def _probe(self, path: str) -> bool:
+        try:
+            self._request("GET", path)
+        except LavaError as exc:
+            if exc.status in (404, 405):
+                return False
+            raise
+        return True
+
+    def _all(self, path: str, **params: Any) -> list[Any]:
+        """Every record of a listing, a page at a time (capped)."""
+        out: list[Any] = []
+        offset = 0
+        while len(out) < _LISTING_CAP:
+            data = self._get_json(path, limit=_PAGE, offset=offset, **params)
+            rows = data.get("results", []) if isinstance(data, dict) else data
+            out.extend(rows)
+            if not isinstance(data, dict) or not data.get("next") or not rows:
+                break
+            offset += len(rows)
+        return out[:_LISTING_CAP]
+
+    def dashboard_queue(self, limit: int = 500) -> Any:
+        # Without priority ordering the server drops it and orders by
+        # submit_time only, so positions follow submission order there.
+        page = self._get_json(
+            "jobs/",
+            state="Submitted",
+            ordering="-priority,submit_time",
+            limit=limit,
+        )
+        rows = page.get("results", []) if isinstance(page, dict) else page
+        results = [
+            {
+                **{k: job.get(k) for k in _QUEUE_FIELDS},
+                "queue_position": index + 1,
+            }
+            for index, job in enumerate(rows)
+            if isinstance(job, dict)
+        ]
+        count = page.get("count") if isinstance(page, dict) else len(results)
+        return {"count": count, "results": results}
 
     def dashboard_running(self) -> Any:
-        return self._get_json("dashboard/running/")
+        mode = self.dashboard_mode()
+        if mode == "summary":
+            return self._get_json("devicetypes/summary/")
+        rows: dict[str, dict[str, int]] = {}
+
+        def row(name: Any) -> dict[str, int]:
+            return rows.setdefault(
+                str(name),
+                {"running_jobs": 0, "running_devices": 0, "reserved_devices": 0},
+            )
+
+        for dt in self._all("devicetypes/"):
+            if isinstance(dt, dict) and dt.get("display", True):
+                row(dt.get("name"))
+        # older servers' state__in takes numbers, not names, so list them all
+        for dev in self._all("devices/"):
+            if not isinstance(dev, dict) or str(dev.get("device_type")) not in rows:
+                continue
+            if dev.get("state") == "Running":
+                row(dev["device_type"])["running_devices"] += 1
+            elif dev.get("state") == "Reserved":
+                row(dev["device_type"])["reserved_devices"] += 1
+        for job in self._all("jobs/", state="Running"):
+            name = job.get("requested_device_type") if isinstance(job, dict) else None
+            if name is not None and str(name) in rows:
+                row(name)["running_jobs"] += 1
+        return [{"name": name, **counts} for name, counts in sorted(rows.items())]
 
     def dashboard_lab_health(self) -> Any:
-        return self._get_json("dashboard/lab-health/")
+        mode = self.dashboard_mode()
+        # health__in by name comes with the summary; older servers take numbers
+        filters = {"health__in": _LIVE_HEALTH} if mode == "summary" else {}
+        devices = self._all("devices/", **filters)
+        return [
+            {k: dev.get(k) for k in _LAB_HEALTH_FIELDS}
+            for dev in devices
+            if isinstance(dev, dict) and dev.get("health") != "Retired"
+        ]
 
     # -- writes ------------------------------------------------------------
     def validate_job(self, definition: str) -> Any:
@@ -331,6 +420,32 @@ def _without_job_token(job: Any) -> Any:
     if isinstance(job, dict):
         job.pop("token", None)
     return job
+
+
+_DASHBOARD_MODES: dict[str, tuple[str, float]] = {}
+# re-probe now and then, so an instance upgraded under a running server is noticed
+_DASHBOARD_MODE_TTL = 600.0
+_PAGE = 500
+_LISTING_CAP = 5000
+_LIVE_HEALTH = "Good,Unknown,Maintenance,Bad,Looping"
+_QUEUE_FIELDS = (
+    "id",
+    "description",
+    "submitter",
+    "requested_device_type",
+    "priority",
+    "state",
+    "submit_time",
+    "health_check",
+)
+_LAB_HEALTH_FIELDS = (
+    "hostname",
+    "device_type",
+    "worker_host",
+    "state",
+    "health",
+    "last_health_report_job",
+)
 
 
 def _maybe_json(resp: requests.Response) -> Any:

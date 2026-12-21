@@ -10,7 +10,7 @@ See [`.env.example`](../.env.example) for a commented starting point.
 |---|---|---|---|
 | `LAVA_URL` | `--url` | (empty) | LAVA base URL. Pins the server to one instance; empty = multi-tenant (clients send `X-Lava-Url`). stdio fallback. |
 | `LAVA_TOKEN` | `--token` | (none) | API token; stdio fallback (HTTP clients send `X-Lava-Token`). |
-| `LAVA_API_VERSION` | `--api-version` | `v0.3` | REST version. |
+| `LAVA_API_VERSION` | `--api-version` | `v0.2` | REST version. The queue, running and lab-health tools use v0.2 `devicetypes/summary/` where the instance has it, and otherwise build the same figures from job and device listings. |
 | `LAVA_MCP_READ_ONLY` | `--read-only` | `false` | Hide write tools (submit/cancel/resubmit, artifact create/delete). |
 | `LAVA_MCP_TIMEOUT` | — | `30` | LAVA HTTP client timeout (seconds). |
 
