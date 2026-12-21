@@ -626,3 +626,19 @@ def test_every_tool_has_a_title_and_hints() -> None:
     assert hints["cancel_job"].destructive_hint and not hints["cancel_job"].read_only_hint
     assert not hints["submit_job"].read_only_hint
     assert set(hints) <= set(_TOOL_INFO)
+
+
+@responses.activate
+def test_tool_failures_keep_lavas_reason() -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    responses.get(
+        "https://x/api/v0.2/tags/",
+        json={"detail": "Authentication credentials were not provided."},
+        status=403,
+    )
+    server = build_server(Config(url="https://x"))
+    with pytest.raises(ToolError) as exc:
+        asyncio.run(server.call_tool("list_tags", {}))
+    assert "403" in str(exc.value)
+    assert "Authentication credentials were not provided" in str(exc.value)
