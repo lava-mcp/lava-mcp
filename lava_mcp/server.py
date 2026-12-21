@@ -414,6 +414,7 @@ def build_console_ready_action(
 
 
 def _collect_urls(node: Any, out: list[str]) -> None:
+    """Append every http(s) URL found anywhere in a parsed job definition to out."""
     if isinstance(node, str):
         if node.startswith("http://") or node.startswith("https://"):
             out.append(node)
@@ -816,11 +817,11 @@ def _ref_from_version(version: Any) -> str:
     is returned as-is (a tag). Empty if unusable. The derived ref must exist in the
     configured LAVA_SOURCE_REPO (i.e. the repo the running LAVA was actually built from).
     """
-    v = version.strip() if isinstance(version, str) else ""
-    if not v:
+    text = version.strip() if isinstance(version, str) else ""
+    if not text:
         return ""
-    m = re.search(r"-\d+-g?([0-9a-f]{7,40})$", v)
-    return m.group(1) if m else v
+    match = re.search(r"-\d+-g?([0-9a-f]{7,40})$", text)
+    return match.group(1) if match else text
 
 
 def _docs_preamble(config: Config) -> str:
@@ -910,6 +911,7 @@ def _register_artifact_routes(
     from starlette.routing import Route
 
     def _server_client() -> LavaClient | None:
+        """A client for the server's own LAVA credentials, or None if it has none."""
         # For best-effort job-binding checks only; works when the server is pinned to
         # a LAVA instance with a token. Multi-tenant (no server creds) skips the check.
         try:
@@ -918,6 +920,7 @@ def _register_artifact_routes(
             return None
 
     def _authorized(request: Any) -> Any:
+        """The artifact a request may access, or an error response."""
         artifact_id = request.path_params["artifact_id"]
         art = artifacts.get(artifact_id)
         if art is None:
@@ -927,6 +930,7 @@ def _register_artifact_routes(
         return art, None
 
     async def _put(request: Any) -> Any:
+        """Store an artifact's upload."""
         art, err = _authorized(request)
         if err is not None:
             return err
@@ -947,16 +951,17 @@ def _register_artifact_routes(
         )
 
     async def _get(request: Any) -> Any:
+        """Serve a stored artifact, unless its bound job has finished."""
         art, err = _authorized(request)
         if err is not None:
             return err
         if art.state != "stored":
             return JSONResponse({"error": "not uploaded yet"}, status_code=409)
         if art.bind_job_id is not None:
-            sc = _server_client()
-            if sc is not None:
+            lava = _server_client()
+            if lava is not None:
                 try:
-                    state = (sc.get_job(art.bind_job_id) or {}).get("state")
+                    state = (lava.get_job(art.bind_job_id) or {}).get("state")
                 except LavaError:
                     state = None
                 if state in _TERMINAL_JOB_STATES:
@@ -971,6 +976,7 @@ def _register_artifact_routes(
         )
 
     async def _endpoint(request: Any) -> Any:
+        """Route an artifact request to upload or download by its method."""
         return await (_put(request) if request.method == "PUT" else _get(request))
 
     base = MCP_PATH + "/artifacts"
@@ -1063,6 +1069,7 @@ def _sha256(text: str | None) -> str:
 
 
 def _tool_annotations(name: str) -> tuple[str | None, ToolAnnotations | None]:
+    """The title and MCP annotations for a tool, from _TOOL_INFO."""
     info = _TOOL_INFO.get(name)
     if info is None:
         return None, None
@@ -1113,11 +1120,13 @@ def build_server(config: Config) -> MCPServer:
         the message of any exception that isn't a ToolError)."""
 
         def register(fn: Any) -> Any:
+            """Register fn as a tool, with its annotations and errors passed back as text."""
             title, annotations = _tool_annotations(fn.__name__)
             if inspect.iscoroutinefunction(fn):
 
                 @functools.wraps(fn)
                 async def run(*args: Any, **kwargs: Any) -> Any:
+                    """Call the tool, turning an expected error into a ToolError."""
                     try:
                         return await fn(*args, **kwargs)
                     except _EXPECTED_ERRORS as exc:
@@ -1127,6 +1136,7 @@ def build_server(config: Config) -> MCPServer:
 
                 @functools.wraps(fn)
                 def run(*args: Any, **kwargs: Any) -> Any:
+                    """Call the tool, turning an expected error into a ToolError."""
                     try:
                         return fn(*args, **kwargs)
                     except _EXPECTED_ERRORS as exc:
@@ -1144,6 +1154,7 @@ def build_server(config: Config) -> MCPServer:
         from starlette.routing import WebSocketRoute
 
         async def _gateway_ws_endpoint(websocket: Any) -> None:
+            """Bridge a WebSocket to the ssh gateway."""
             await asyncio.to_thread(gateway.ensure_started)
             await gateway.bridge_websocket(websocket)
 
@@ -1164,6 +1175,7 @@ def build_server(config: Config) -> MCPServer:
         from starlette.routing import Route
 
         async def _gateway_proxy_endpoint(request: Any) -> Any:
+            """Serve the lava-ws-proxy script."""
             return PlainTextResponse(
                 PROXY_SCRIPT,
                 media_type="text/x-python; charset=utf-8",
@@ -1276,11 +1288,14 @@ def build_server(config: Config) -> MCPServer:
     if config.lava_source_repo or config.lava_docs_fallback_url:
 
         def _mirror_version() -> str:
+            """The LAVA version the source mirror should follow, or empty if unknown."""
             # server-side (no request context in the poller thread): use the pinned
             # instance. Empty when the API is unreachable -> mirror stays not-ready.
             try:
-                v = client_from(config, None).version()
-                return v.get("version", "") if isinstance(v, dict) else str(v or "")
+                reply = client_from(config, None).version()
+                if isinstance(reply, dict):
+                    return reply.get("version", "")
+                return str(reply or "")
             except LavaError:
                 return ""
 
@@ -2707,6 +2722,7 @@ def build_http_app(mcp: MCPServer, config: Config) -> Any:
     )
 
     async def _with_headers(scope: Any, receive: Any, send: Any) -> None:
+        """Run the app with this request's headers available to the tools."""
         if scope["type"] != "http":
             await app(scope, receive, send)
             return
