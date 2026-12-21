@@ -23,8 +23,7 @@ def test_proxy_script_is_valid_python() -> None:
 def test_baked_image_copies_match_proxy_script() -> None:
     # the interactive and ser2net-proxy images bake lava-ws-proxy; it must stay
     # byte-identical to the canonical PROXY_SCRIPT the server serves.
-    for rel in ("interactive/lava-ws-proxy",
-                "interactive/ser2net-proxy/lava-ws-proxy"):
+    for rel in ("interactive/lava-ws-proxy", "interactive/ser2net-proxy/lava-ws-proxy"):
         assert (_REPO / rel).read_text() == PROXY_SCRIPT, rel
 
 
@@ -37,8 +36,10 @@ def test_no_websocat_left_in_image_build_inputs() -> None:
         assert "WEBSOCAT_VERSION" not in text, rel  # no pinned-binary fetch
         assert "releases/download" not in text, rel  # no GitHub binary download
         assert "lava-ws-proxy" in text, rel  # bakes the python proxy instead
-    for rel in ("interactive/lava-gateway-connect",
-                "interactive/ser2net-proxy/console-connect.sh"):
+    for rel in (
+        "interactive/lava-gateway-connect",
+        "interactive/ser2net-proxy/console-connect.sh",
+    ):
         text = (_REPO / rel).read_text()
         assert "websocat" not in text, rel
         assert "ProxyCommand=lava-ws-proxy" in text, rel
@@ -47,19 +48,27 @@ def test_no_websocat_left_in_image_build_inputs() -> None:
 def test_build_connect_script_embeds_key_and_both_modes() -> None:
     key = "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET\n-----END OPENSSH PRIVATE KEY-----\n"
     shell = build_connect_script(
-        kind="shell", ws_url="wss://h/mcp/gateway-ssh", private_key=key,
-        session_id="s1", reverse_port=22001, container_user="root",
+        kind="shell",
+        ws_url="wss://h/mcp/gateway-ssh",
+        private_key=key,
+        session_id="s1",
+        reverse_port=22001,
+        container_user="root",
     )
     console = build_connect_script(
-        kind="console", ws_url="wss://h/mcp/gateway-ssh", private_key=key,
-        session_id="c1", reverse_port=22002, gateway_host="gw.example",
+        kind="console",
+        ws_url="wss://h/mcp/gateway-ssh",
+        private_key=key,
+        session_id="c1",
+        reverse_port=22002,
+        gateway_host="gw.example",
     )
     import base64
 
     for src in (shell, console):
         compile(src, "connect", "exec")
         assert '"--proxy" in sys.argv' in src  # self-invoked ProxyCommand mode
-        assert "os.execvp(\"ssh\"" in src  # launches ssh
+        assert 'os.execvp("ssh"' in src  # launches ssh
         # the raw key is NOT in cleartext; it's base64-embedded and decoded at runtime
         assert "SECRET" not in src
         assert base64.b64encode(key.encode()).decode() in src

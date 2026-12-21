@@ -9,13 +9,13 @@ from lava_mcp.artifacts import ArtifactError, ArtifactStore, safe_filename
 
 
 def make_store(tmp_path, **kw) -> ArtifactStore:
-    opts = dict(
-        base_url="https://h/mcp/artifacts",
-        ttl_default=6 * 3600.0,
-        ttl_max=6 * 3600.0,
-        max_bytes=6 * 1024**3,
-        min_free_fraction=0.10,
-    )
+    opts = {
+        "base_url": "https://h/mcp/artifacts",
+        "ttl_default": 6 * 3600.0,
+        "ttl_max": 6 * 3600.0,
+        "max_bytes": 6 * 1024**3,
+        "min_free_fraction": 0.10,
+    }
     opts.update(kw)
     return ArtifactStore(str(tmp_path), **opts)
 

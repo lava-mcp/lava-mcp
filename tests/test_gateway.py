@@ -3,12 +3,12 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
-import time
 import os
 import shutil
-import sys
 import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +37,7 @@ from lava_mcp.server import build_server
 
 # The ProxyCommand is now the python3 + websockets relay (lava-ws-proxy), so we need
 # ssh and the websockets package rather than the websocat binary.
-_HAS_WS_CLIENT = bool(
-    shutil.which("ssh") and importlib.util.find_spec("websockets")
-)
+_HAS_WS_CLIENT = bool(shutil.which("ssh") and importlib.util.find_spec("websockets"))
 _HAS_UVICORN = importlib.util.find_spec("uvicorn") is not None
 
 
@@ -116,7 +114,9 @@ def test_build_interactive_job_pins_device() -> None:
     assert job["device_type"] == "qcs6490"
     # the remote-access tag stays, so LAVA itself still enforces the opt-in
     assert job["tags"] == ["allow-remote-access"]
-    unpinned = yaml.safe_load(build_interactive_job(cfg, session, device_type="qcs6490"))
+    unpinned = yaml.safe_load(
+        build_interactive_job(cfg, session, device_type="qcs6490")
+    )
     assert "device" not in unpinned
 
 
@@ -175,7 +175,9 @@ def test_build_interactive_job_pins_revision_and_proxy_tag_when_ref_set() -> Non
         )
     )
     # board test definition pinned to the deployment version
-    board = next(a["test"] for a in job["actions"] if a["test"].get("namespace") == "board")
+    board = next(
+        a["test"] for a in job["actions"] if a["test"].get("namespace") == "board"
+    )
     assert board["definitions"][0]["revision"] == "0.9"
     # ser2net-proxy services compose pinned too
     console_action = next(
@@ -242,7 +244,9 @@ def test_from_env_pins_interactive_assets_to_build_commit(monkeypatch) -> None:
         )
     )
     assert job["environment"]["SER2NET_PROXY_TAG"] == "sha-abc123"
-    board = next(a["test"] for a in job["actions"] if a["test"].get("namespace") == "board")
+    board = next(
+        a["test"] for a in job["actions"] if a["test"].get("namespace") == "board"
+    )
     assert board["definitions"][0]["revision"] == "abc123"
     assert board["docker"]["image"].endswith(":sha-abc123")
     # an explicit empty ref unpins everything, as before
@@ -784,13 +788,12 @@ def test_mode1_dialout_over_websocket() -> None:
     on a real ASGI server and registers its reverse-forward. The real product path,
     single port at /mcp/gateway-ssh, minus TLS (Caddy's job)."""
     import threading
-    import time
 
     import uvicorn
-
-    from lava_mcp.wsproxy import PROXY_SCRIPT
     from starlette.applications import Starlette
     from starlette.routing import WebSocketRoute
+
+    from lava_mcp.wsproxy import PROXY_SCRIPT
 
     ssh_port = free_port()
     app_port = free_port()
@@ -981,7 +984,7 @@ def test_removed_and_expired_sessions_are_not_restored(tmp_path: Any) -> None:
     mgr.save(old)
     (tmp_path / "s-garbage.json").write_text("not json")
     restored = SessionManager(tmp_path)
-    assert restored.list() == []
+    assert not restored.list()
     assert not (tmp_path / f"{old.session_id}.json").exists()
 
 
@@ -1009,7 +1012,7 @@ def test_host_key_is_kept_in_the_state_dir(tmp_path: Any) -> None:
 def test_without_a_state_dir_sessions_stay_in_memory(tmp_path: Any) -> None:
     mgr = SessionManager()
     mgr.create()
-    assert list(tmp_path.iterdir()) == []
+    assert not list(tmp_path.iterdir())
     assert mgr.state_dir is None
 
 
@@ -1141,7 +1144,7 @@ def test_attach_console_says_when_the_console_is_not_wired(
         server.call_tool("attach_console", {"session_id": session.session_id})
     )
     out = json.loads(content.content[0].text)
-    assert pushed == [] and session.job_id is None
+    assert not pushed and session.job_id is None
     assert out["console_wired"] is False
     assert "pass job_id" in out["console_note"]
 

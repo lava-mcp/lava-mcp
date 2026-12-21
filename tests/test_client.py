@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 import responses
 
+from lava_mcp import client as client_module
 from lava_mcp.client import (
     LavaClient,
     LavaError,
@@ -10,7 +11,6 @@ from lava_mcp.client import (
     device_dict_allows_test_services,
     ser2net_endpoint,
 )
-from lava_mcp import client as client_module
 from lava_mcp.config import Config
 
 
@@ -488,15 +488,22 @@ def test_find_job_errors(client: LavaClient) -> None:
     )
     responses.get(
         BASE + "jobs/7/",
-        json={"id": 7, "state": "Finished", "health": "Incomplete",
-              "failure_comment": "bad"},
+        json={
+            "id": 7,
+            "state": "Finished",
+            "health": "Incomplete",
+            "failure_comment": "bad",
+        },
     )
     responses.get(BASE + "jobs/7/logs/", body=log)
     responses.get(
         BASE + "jobs/7/tests/",
         json={"count": 1, "results": [{"id": 3, "name": "t", "suite": 9}]},
     )
-    responses.get(BASE + "jobs/7/suites/", json={"count": 1, "results": [{"id": 9, "name": "0_smoke"}]})
+    responses.get(
+        BASE + "jobs/7/suites/",
+        json={"count": 1, "results": [{"id": 9, "name": "0_smoke"}]},
+    )
     out = client.find_job_errors(7)
     assert out["error_count"] == 2
     assert [e["line"] for e in out["errors"]] == [1, 2]

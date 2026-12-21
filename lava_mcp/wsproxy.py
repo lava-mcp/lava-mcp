@@ -27,7 +27,7 @@ import base64
 # WebSocket and pipes this process's stdin/stdout to it as binary frames, exiting hard
 # when either side ends (os.write to fd 1 is unbuffered, so received data is already
 # out; a hard exit avoids wedging on a stdin read stuck in a worker thread).
-_RELAY_SRC = r'''
+_RELAY_SRC = r"""
 def _run_relay(url):
     import asyncio
     import os
@@ -84,7 +84,7 @@ def _run_relay(url):
         os._exit(0)
 
     asyncio.run(_relay())
-'''
+"""
 
 
 PROXY_SCRIPT = (
@@ -100,7 +100,7 @@ PROXY_SCRIPT = (
     '"""\n'
     "import sys\n"
     + _RELAY_SRC
-    + '''
+    + """
 
 def main():
     args = [a for a in sys.argv[1:] if a]
@@ -118,7 +118,7 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-'''
+"""
 )
 
 
@@ -150,7 +150,8 @@ def build_connect_script(
         "    python3 <thisfile>\n"
         "Needs python3, the `websockets` package (apt install python3-websockets, or\n"
         "pip install websockets) and the `ssh` client.\n"
-        '"""\n' % (session_id, kind, "board shell" if kind == "shell" else "serial console")
+        '"""\n'
+        % (session_id, kind, "board shell" if kind == "shell" else "serial console")
     )
     consts = (
         f"WS_URL = {ws_url!r}\n"
@@ -169,7 +170,7 @@ def build_connect_script(
         "    sys.exit(0)\n"
     )
     if kind == "shell":
-        launcher = r'''
+        launcher = r"""
 import base64
 import os
 import tempfile
@@ -199,9 +200,9 @@ conffd, confpath = tempfile.mkstemp(prefix="lava-conf-")
 os.write(conffd, conf.encode())
 os.close(conffd)
 os.execvp("ssh", ["ssh", "-F", confpath, "board"])
-'''
+"""
     else:
-        launcher = r'''
+        launcher = r"""
 import base64
 import os
 import tempfile
@@ -219,5 +220,5 @@ os.execvp("ssh", [
     "-W", "127.0.0.1:%d" % REVERSE_PORT,
     "%s@%s" % (SESSION, GATEWAY_HOST),
 ])
-'''
+"""
     return head + consts + _RELAY_SRC + proxy_mode + launcher

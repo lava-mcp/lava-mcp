@@ -11,6 +11,7 @@ The argument is the marker body (everything between <LAVA_SIGNAL_ and >); it mus
 contain '>' or a newline. For device commands that need the exit status, use
 lava-device-command instead.
 """
+
 import os
 import socket
 import sys

@@ -19,8 +19,8 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 from urllib.parse import quote, urlparse
 
 import requests
@@ -159,9 +159,7 @@ class LavaSourceMirror:
                 d,
             )
         elif prev_ref != ref:
-            logger.info(
-                "lava source mirror: ref updated %s -> %s", prev_ref, ref
-            )
+            logger.info("lava source mirror: ref updated %s -> %s", prev_ref, ref)
         return True
 
     # -- state -------------------------------------------------------------
@@ -236,9 +234,8 @@ class RemoteLavaDocs:
     ) -> None:
         parsed = urlparse(project_url.rstrip("/").removesuffix(".git"))
         self.project = parsed.path.strip("/")
-        self.api = (
-            f"{parsed.scheme}://{parsed.netloc}/api/v4/projects/"
-            + quote(self.project, safe="")
+        self.api = f"{parsed.scheme}://{parsed.netloc}/api/v4/projects/" + quote(
+            self.project, safe=""
         )
         self._version_fn = version_fn
         self._ref_from_version = ref_from_version
@@ -303,9 +300,7 @@ class RemoteLavaDocs:
             return {"error": f"invalid path: {relpath!r}"}
         ref, exact = self._resolve()
         try:
-            resp = self._get(
-                f"/repository/files/{quote(rel, safe='')}/raw", ref=ref
-            )
+            resp = self._get(f"/repository/files/{quote(rel, safe='')}/raw", ref=ref)
         except requests.RequestException as exc:
             return {"error": f"read failed: {exc}"}
         if resp.status_code == 404:

@@ -136,7 +136,7 @@ async def _read_control_prefix(reader: asyncio.StreamReader) -> bytes:
             if not chunk:
                 break
             head += chunk
-    except asyncio.TimeoutError:
+    except TimeoutError:
         pass
     return head
 

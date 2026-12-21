@@ -46,7 +46,7 @@ answered or resolved. It only ever returns the caller's own reports.
   outcome; this also frees an intake slot. Pass `response` to reply and resolve in one
   step.
 - `purge_bug_report(bug_id)` — delete a report for good, open or archived (no copy
-  kept). Use it to clear the archive or drop an unparseable/spam report.
+  kept). Use it to clear the archive or drop an unparsable/spam report.
 
 These four **require a LAVA admin (superuser) account**. Reviewing the inbox means
 reading other users' reports, so the caller must authenticate as a LAVA admin — and that

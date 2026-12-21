@@ -203,14 +203,16 @@ class BoardSession:
             "job_id": self.job_id,
             "owner": self.owner,
             "console_session_id": self.console_session_id,
-            "console_target": list(self.console_target) if self.console_target else None,
+            "console_target": list(self.console_target)
+            if self.console_target
+            else None,
             "console_writable": self.console_writable,
             "created": self.created,
             "human_keys": self.human_keys,
         }
 
     @classmethod
-    def from_record(cls, data: dict[str, Any]) -> "BoardSession":
+    def from_record(cls, data: dict[str, Any]) -> BoardSession:
         """Rebuild a saved session. Its tunnel has to dial in again, so it starts
         out pending."""
         target = data.get("console_target")
@@ -228,7 +230,9 @@ class BoardSession:
             console_target=(str(target[0]), str(target[1])) if target else None,
             console_writable=bool(data.get("console_writable", False)),
             created=float(data.get("created", time.time())),
-            human_keys={str(k): float(v) for k, v in data.get("human_keys", {}).items()},
+            human_keys={
+                str(k): float(v) for k, v in data.get("human_keys", {}).items()
+            },
         )
 
     def public_view(self) -> dict[str, Any]:
@@ -276,7 +280,9 @@ class SessionManager:
             try:
                 session = BoardSession.from_record(json.loads(path.read_text()))
             except (OSError, ValueError, KeyError, TypeError, IndexError):
-                logger.warning("gateway: ignoring unreadable session file %s", path.name)
+                logger.warning(
+                    "gateway: ignoring unreadable session file %s", path.name
+                )
                 continue
             if now - session.created > max_age:
                 logger.info("gateway: dropping expired session %s", session.session_id)
@@ -707,7 +713,7 @@ class Gateway:
             # the tunnel, so only the proxy's ack shows the line arrived
             try:
                 ack = await asyncio.wait_for(reader.readline(), timeout=5)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 ack = b""
             writer.close()
             with contextlib.suppress(Exception):
@@ -758,7 +764,7 @@ class Gateway:
                 known_hosts=None,
             ) as conn:
                 result = await conn.run(command, timeout=timeout)
-        except (asyncssh.Error, OSError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, asyncssh.Error, OSError) as exc:
             raise GatewayError(f"command failed in session {session_id}: {exc}")
         return {
             "exit_status": result.exit_status,

@@ -1,48 +1,125 @@
 [build-system]
-requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
+requires = [ "setuptools>=61" ]
 
 [project]
 name = "lava-mcp"
 version = "1.0a2"
 description = "MCP server exposing a LAVA instance to agents"
 readme = "README.md"
-requires-python = ">=3.11"
 license = "MIT"
-authors = [{ name = "Matt Hart" }]
+authors = [ { name = "Matt Hart" } ]
+requires-python = ">=3.11"
+classifiers = [
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+]
 dependencies = [
-    "mcp>=2.4,<3",
-    "requests>=2.28",
-    "PyYAML>=6.0",
-    "asyncssh>=2.14",
-    # ASGI-server WebSocket protocol implementation. Starlette provides the WS route
-    # abstraction, but uvicorn needs this (or wsproto) to perform the /mcp/gateway-ssh
-    # upgrade handshake; without it uvicorn rejects the upgrade and returns 404.
-    "websockets>=13",
+  "asyncssh>=2.14",
+  "mcp>=2.4,<3",
+  "pyyaml>=6.0",
+  "requests>=2.28",
+  # ASGI-server WebSocket protocol implementation. Starlette provides the WS route
+  # abstraction, but uvicorn needs this (or wsproto) to perform the /mcp/gateway-ssh
+  # upgrade handshake; without it uvicorn rejects the upgrade and returns 404.
+  "websockets>=13",
+]
+optional-dependencies.dev = [
+  "mypy",
+  "pre-commit",
+  "pytest>=7",
+  "responses>=0.23",
+  "types-pyyaml",
+  "types-requests",
+]
+scripts.lava-mcp = "lava_mcp.cmdline:main"
+
+[tool.setuptools]
+packages.find.include = [ "lava_mcp*" ]
+
+# Lint settings follow upstream LAVA (gitlab.com/lava/lava), minus the Django parts.
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+# Copies of wsproxy.PROXY_SCRIPT, kept byte-identical by a test.
+extend-exclude = [ "interactive/lava-ws-proxy", "interactive/ser2net-proxy/lava-ws-proxy" ]
+lint.select = [
+  "I",      # isort
+  "PGH003", # blanket type ignore comments
+  "UP",     # pyupgrade
+]
+lint.ignore = [
+  "E501",  # line too long (test data strings, URLs, commands)
+  "UP031", # use format specifiers instead of percent format
 ]
 
-[project.optional-dependencies]
-dev = [
-    "pytest>=7",
-    "responses>=0.23",
-    "black",
-    "isort",
-    "mypy",
-    "types-requests",
-    "types-PyYAML",
+[tool.pylint]
+main.disable = [
+  "C0103",  # Method name doesn't conform to snake_case naming style
+  "C0104",  # Disallowed name
+  "C0114",  # Missing module docstring
+  "C0115",  # Missing class docstring
+  "C0116",  # Missing function or method docstring
+  "C0209",  # Formatting a regular string which could be an f-string
+  "C0411",  # Wrong import order. This is handled by `ruff`.
+  "C0412",  # Imports from package %s are not grouped
+  "C0415",  # Import outside toplevel
+  "design",
+  "E0202",  # An attribute defined in %s line %s hides this method
+  "E0401",  # Unable to import '%s'
+  "E1101",  # Instance of x has no y member
+  "format", # Formatting is handled by `ruff`
+  "R0401",  # Cyclic import (%s -> %s)
+  "R0801",  # Duplicate code
+  "R1702",  # Too many nested blocks
+  "R1705",  # Unnecessary "else" after "return"
+  "R1710",  # Either all return statements in a function should return an expression,
+  # or none of them should.
+  "R1711",  # Useless return at end of function or method
+  "R1720",  # Unnecessary "elif" after "raise"
+  "R1723",  # Unnecessary "else" after "break"
+  "R1724",  # Unnecessary "else" after "continue"
+  "R1732",  # Consider using 'with' for resource-allocating operations
+  "W0107",  # Unnecessary pass statement
+  "W0201",  # Attribute defined outside __init__
+  "W0212",  # Access to a protected member of a client class
+  "W0221",  # Different number of arguments than the overridden method
+  "W0223",  # Method is abstract in class but is not overridden in child class
+  "W0237",  # Parameter has been renamed in overriding method
+  "W0511",  # FIXME comments
+  "W0603",  # Using the global statement
+  "W0613",  # Unused argument
+  "W0621",  # Redefining name from outer scope
+  "W0622",  # Redefining built-in
+  "W0632",  # Possible unbalanced tuple unpacking
+  "W0707",  # Consider explicitly re-raising using 'raise x from y'
+  "W0718",  # Catching too general exception
+  "W0719",  # Raising too general exception
+  "W1201",  # Use lazy % formatting in logging functions
+  "W1203",  # Use lazy % or % formatting in logging functions
+  "W1309",  # Using an f-string that does not have any interpolated variables
+  "W1509",  # Using preexec_fn keyword which may be unsafe in the presence of threads
+  "W1514",  # Using open without explicitly specifying an encoding
+]
+main.jobs = 0
+main.py-version = "3.11"
+main.recursive = true
+
+[tool.codespell]
+ignore-words-list = [ "hart", "Hart", "hel" ]
+
+[tool.pyproject-fmt]
+keep_full_version = true
+
+[tool.bandit]
+skips = [
+  "B104", # hardcoded_bind_all_interfaces
+  "B108", # hardcoded_tmp_directory
 ]
 
-[project.scripts]
-lava-mcp = "lava_mcp.cmdline:main"
-
-[tool.setuptools.packages.find]
-include = ["lava_mcp*"]
-
-[tool.black]
-target-version = ["py311"]
-
-[tool.isort]
-profile = "black"
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
+[tool.pytest]
+ini_options.testpaths = [ "tests" ]

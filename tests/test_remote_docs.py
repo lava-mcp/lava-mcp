@@ -49,12 +49,16 @@ def test_list_pages_through_the_tree() -> None:
         API + "/repository/tree",
         json=[{"type": "blob", "path": "doc/b.md"}, {"type": "tree", "path": "doc/x"}],
         headers={"X-Next-Page": "2"},
-        match=[responses.matchers.query_param_matcher({"page": "1"}, strict_match=False)],
+        match=[
+            responses.matchers.query_param_matcher({"page": "1"}, strict_match=False)
+        ],
     )
     responses.get(
         API + "/repository/tree",
         json=[{"type": "blob", "path": "doc/x/a.md"}],
-        match=[responses.matchers.query_param_matcher({"page": "2"}, strict_match=False)],
+        match=[
+            responses.matchers.query_param_matcher({"page": "2"}, strict_match=False)
+        ],
     )
     out = _docs("2026.07").list("doc/")
     assert out["files"] == ["doc/b.md", "doc/x/a.md"] and out["ref"] == "2026.07"
