@@ -63,8 +63,14 @@ Flow:
    `ws_proxy` URL). Either tunnels to the gateway over `wss://.../mcp/gateway-ssh` — you
    get the live UART, bridged through the gateway on a loopback-only port. See
    [board-sessions.md](board-sessions.md#two-ways-to-connect-and-the-websocat-drop-in).
-5. `close_console_session(session_id)` revokes access; ending the job tears down the
-   proxy.
+5. `close_console_session(session_id, result="complete", reason="")` revokes access
+   and ends the job from the board's shell: `exit` for `Complete`, or `lava-test-raise`
+   with `reason` for `Incomplete`. It waits up to 3 minutes for the job to finish,
+   cancels it only if it doesn't, and reports how it ended and the final job state.
+   This needs the console-ready action `open_console_session` returns; pass
+   `end_job=false` to leave the job running. Ending the job tears down the proxy. A
+   console opened with `open_board_session(console=true)` is ended by
+   `close_board_session`.
 
 ```mermaid
 sequenceDiagram

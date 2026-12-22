@@ -768,6 +768,45 @@ class Gateway:
         )
         return True
 
+    def type_on_console(self, session_id: str, text: str) -> bool:
+        """Type text on a console session's board console, as a watcher would.
+
+        Only reaches the board once the console is writable. Returns True if the
+        bytes were handed to the proxy.
+        """
+        session = self.manager.get(session_id)
+        if session is None:
+            raise GatewayError(f"unknown session {session_id}")
+        if session.status != "connected" or self._loop is None:
+            return False
+        future = asyncio.run_coroutine_threadsafe(
+            self._type_on_console(session, text), self._loop
+        )
+        return bool(future.result(timeout=30))
+
+    async def _type_on_console(self, session: BoardSession, text: str) -> bool:
+        """Write text to the proxy over the session's reverse port, then hang up."""
+        try:
+            _reader, writer = await asyncio.open_connection(
+                "127.0.0.1", session.reverse_port
+            )
+            # the proxy waits briefly for a control prefix before treating the
+            # connection as a watcher, so don't let the first bytes look like one
+            await asyncio.sleep(0.5)
+            writer.write(text.encode())
+            await writer.drain()
+            # the proxy types slowly; stay until it has had time to send it all
+            await asyncio.sleep(2 + len(text) * 0.05)
+            writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+        except OSError as exc:
+            logger.warning(
+                "gateway: could not type on console %s: %s", session.session_id, exc
+            )
+            return False
+        return True
+
     async def run(
         self, session_id: str, command: str, timeout: float = 120
     ) -> dict[str, Any]:

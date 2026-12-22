@@ -16,6 +16,8 @@ import hashlib
 import inspect
 import logging
 import re
+import shlex
+import time
 from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlparse
@@ -822,6 +824,67 @@ def _presented_token(request: Any) -> str | None:
 
 
 _TERMINAL_JOB_STATES = {"Finished", "Canceling", "Canceled"}
+
+# How long close_*_session waits for a job it asked to end before cancelling it. The
+# dispatcher needs a few seconds, then powers the board off before reporting.
+SESSION_END_WAIT = 180.0
+SESSION_END_POLL = 5.0
+
+
+def _session_end_request(result: str, reason: str) -> tuple[str, str]:
+    """Check a close request's result and reason, returning them cleaned up."""
+    if result not in ("complete", "incomplete"):
+        raise ValueError("result must be 'complete' or 'incomplete'")
+    reason = " ".join(reason.replace("'", "").replace(">", "").split())
+    if result == "incomplete" and not reason:
+        reason = "closed by lava-mcp"
+    return result, reason
+
+
+async def _wait_for_job_end(cl: LavaClient, job_id: int) -> dict[str, Any] | None:
+    """Poll a job until it has finished, for up to SESSION_END_WAIT seconds.
+
+    Returns the finished job, or None if it is still going (or can't be read).
+    """
+    deadline = time.monotonic() + SESSION_END_WAIT
+    while time.monotonic() < deadline:
+        await asyncio.sleep(SESSION_END_POLL)
+        try:
+            job = await asyncio.to_thread(cl.get_job, job_id)
+        except LavaError:
+            continue
+        if (job or {}).get("state") == "Finished":
+            return job
+    return None
+
+
+async def _end_session_job(
+    cl: LavaClient, job_id: int, ask_to_end: Any
+) -> dict[str, Any]:
+    """End a session's job by asking it to finish, cancelling only as a fallback.
+
+    ``ask_to_end`` is a coroutine function that signals the job and returns whether
+    the signal was delivered. Returns how the job ended and its final state; a
+    failed cancel raises LavaError so the caller can keep the session.
+    """
+    asked = False
+    try:
+        asked = bool(await ask_to_end())
+    except (GatewayError, OSError, TimeoutError) as exc:
+        logger.info("gateway: could not ask job %s to end: %s", job_id, exc)
+    job = await _wait_for_job_end(cl, job_id) if asked else None
+    ended_by = "session"
+    if job is None:
+        ended_by = "cancel"
+        await asyncio.to_thread(cl.cancel_job, job_id)
+        job = await _wait_for_job_end(cl, job_id)
+    job = job or {}
+    return {
+        "ended_by": ended_by,
+        "job_state": job.get("state"),
+        "job_health": job.get("health"),
+        "failure_comment": job.get("failure_comment"),
+    }
 
 
 def _ref_from_version(version: Any) -> str:
@@ -1928,24 +1991,54 @@ def build_server(config: Config) -> MCPServer:
             }
 
         @tool()
-        async def close_board_session(session_id: str) -> Any:
-            """Close a board session and cancel its LAVA job (releases the board)."""
+        async def close_board_session(
+            session_id: str, result: str = "complete", reason: str = ""
+        ) -> Any:
+            """Close a board session and end its LAVA job (releases the board).
+
+            The job ends with ``result``: "complete" (the default) lets it finish
+            normally, "incomplete" fails it with ``reason`` as its failure comment.
+            The session's container ends the job itself; only if that doesn't happen
+            within a few minutes is the job cancelled. The reply gives ``ended_by``
+            ("session" or "cancel") and the job's final state and health. This can
+            take up to a few minutes while the board is powered off.
+            """
             user = require_user(config.http_allow_users)
+            result, reason = _session_end_request(result, reason)
             session = gateway.manager.get(session_id)
             if session is None:
                 return {"closed": False, "reason": "unknown session"}
             _require_owner(session, user)
             await asyncio.to_thread(gateway.ensure_started)
-            # cancel first: if it fails the session must stay so the close can be
+            command = f"lava-session-end {result}"
+            if result == "incomplete":
+                command += " " + shlex.quote(reason)
+
+            async def ask_to_end() -> bool:
+                """Run lava-session-end in the container; True if it answered ok."""
+                if session.status != "connected":
+                    return False
+                try:
+                    out = await gateway.run(session_id, command, timeout=60)
+                except GatewayError:
+                    # the tunnel can drop as the job ends, before the reply arrives
+                    return True
+                return out.get("exit_status") in (0, None)
+
+            # if ending the job fails the session must stay so the close can be
             # retried, otherwise the job holds the board until its timeout
-            try:
-                cancel = client().cancel_job(session.job_id) if session.job_id else None
-            except LavaError as exc:
-                return {
-                    "closed": False,
-                    "job_id": session.job_id,
-                    "reason": f"cancelling the job failed, session kept: {exc}",
-                }
+            ending: dict[str, Any] = {}
+            if session.job_id:
+                try:
+                    ending = await _end_session_job(
+                        client(), session.job_id, ask_to_end
+                    )
+                except LavaError as exc:
+                    return {
+                        "closed": False,
+                        "job_id": session.job_id,
+                        "reason": f"cancelling the job failed, session kept: {exc}",
+                    }
             gateway.manager.remove(session_id)
             session.revoke_human_keys()
             # a paired console session shares the same job; drop it too so it doesn't
@@ -1959,7 +2052,7 @@ def build_server(config: Config) -> MCPServer:
             return {
                 "closed": True,
                 "job_id": session.job_id,
-                "cancel": cancel,
+                **ending,
                 "console_session_closed": session.console_session_id,
             }
 
@@ -2445,17 +2538,64 @@ def build_server(config: Config) -> MCPServer:
             }
 
         @tool()
-        async def close_console_session(session_id: str) -> Any:
-            """Close a serial-console session and revoke its human keys."""
+        async def close_console_session(
+            session_id: str,
+            result: str = "complete",
+            reason: str = "",
+            end_job: bool = True,
+        ) -> Any:
+            """Close a serial-console session, revoke its keys and end its job.
+
+            For a console job built with open_console_session's console-ready action,
+            the job is ended from the board's shell: "complete" (the default) exits
+            the shell so the job finishes normally, "incomplete" fails it with
+            ``reason``. If that doesn't end it within a few minutes, the job is
+            cancelled. Pass end_job=false to only close the session and leave the job
+            running. A console opened with a board session ends with
+            close_board_session instead.
+            """
             user = require_user(config.http_allow_users)
+            result, reason = _session_end_request(result, reason)
             session = gateway.manager.get(session_id)
             if session is None:
                 return {"closed": False, "reason": "unknown session"}
             _require_owner(session, user)
+            paired = any(
+                s.console_session_id == session_id for s in gateway.manager.list()
+            )
+            ending: dict[str, Any] = {}
+            if end_job and session.job_id and not paired:
+                await asyncio.to_thread(gateway.ensure_started)
+                if result == "complete":
+                    line = "exit\n"
+                else:
+                    line = f"lava-test-raise '{reason}'\n"
+
+                async def ask_to_end() -> bool:
+                    """Type the line on the board's shell, after clearing the line."""
+                    return await asyncio.to_thread(
+                        gateway.type_on_console, session_id, "\x03\x15" + line
+                    )
+
+                try:
+                    ending = await _end_session_job(
+                        client(), session.job_id, ask_to_end
+                    )
+                except LavaError as exc:
+                    return {
+                        "closed": False,
+                        "job_id": session.job_id,
+                        "reason": f"cancelling the job failed, session kept: {exc}",
+                    }
             gateway.manager.remove(session_id)
             session.revoke_human_keys()
             session.status = "closed"
-            return {"closed": True, "session_id": session_id}
+            return {
+                "closed": True,
+                "session_id": session_id,
+                "job_id": session.job_id,
+                **ending,
+            }
 
     if artifacts is not None:
 

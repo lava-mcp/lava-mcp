@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""End this lava-mcp board session's LAVA job from inside the session.
+
+  lava-session-end complete
+  lava-session-end incomplete 'why it failed'
+
+complete lets the job finish normally; incomplete fails it with the reason (it must
+not contain '>' or a newline). Either way the session's tunnel closes, so this is
+the last thing a session does. close_board_session runs it for you.
+"""
+
+import os
+import socket
+import sys
+
+SOCK = os.environ.get("LAVA_RELAY_SOCK", "/run/lava-relay.sock")
+
+
+def main() -> int:
+    """Ask the session supervisor to end the job."""
+    if len(sys.argv) < 2 or sys.argv[1] not in ("complete", "incomplete"):
+        sys.stderr.write("usage: lava-session-end complete|incomplete [reason]\n")
+        return 2
+    request = " ".join(sys.argv[1:]).strip()
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(120)
+        sock.connect(SOCK)
+        sock.sendall(f"end {request}\n".encode())
+        resp = sock.makefile("rb").readline().decode(errors="replace").strip()
+    except OSError as exc:
+        sys.stderr.write(f"lava-session-end: relay unavailable ({exc})\n")
+        return 1
+    if resp == "ok":
+        return 0
+    sys.stderr.write(f"lava-session-end: {resp or 'no response'}\n")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

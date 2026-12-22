@@ -21,6 +21,10 @@ inherits PID 1's stdin/stdout). It:
       - fire-and-forget `signal <body>` -> emits <LAVA_SIGNAL_body>, replies `ok`
                                        (so a session's TESTCASE/TESTSET/... land in
                                        the job);
+      - `end complete` / `end incomplete <reason>` -> ends the session's job: complete
+                                       stops the tunnel and exits 0 so the test step
+                                       finishes; incomplete emits TESTRAISE with the
+                                       reason first. Replies `ok`;
   * serialises every write to the pty so concurrent sessions cannot interleave a
     marker.
 
@@ -62,6 +66,9 @@ _ack_cond = threading.Condition()
 _pending_name: str | None = None
 _pending_rc: int | None = None
 
+# set by an `end` request; run_tunnel then stops the tunnel and the supervisor exits
+_end_requested = threading.Event()
+
 
 def emit(text: str) -> None:
     """Write to the test-shell pty, serialised so markers never interleave."""
@@ -102,6 +109,22 @@ def device_command(name: str) -> int:
         return rc if rc is not None else 1
 
 
+def end_session(result: str, reason: str) -> None:
+    """End the job: TESTRAISE for incomplete, then let run_tunnel stop and exit 0.
+
+    Waits for any device command in flight, so its ack is not lost.
+    """
+    with _dev_lock:
+        # the result goes first: the shell stops reading once TESTRAISE is seen
+        outcome = "fail" if result == "incomplete" else "pass"
+        emit(f"<LAVA_SIGNAL_TESTCASE TEST_CASE_ID=lava-mcp-session RESULT={outcome}>\n")
+        if result == "incomplete":
+            emit(f"<LAVA_SIGNAL_TESTRAISE {reason}>\n")
+        else:
+            emit("lava-mcp: session closed, ending the job\n")
+        _end_requested.set()
+
+
 def _valid_token(s: str) -> bool:
     """Whether a command name is non-empty, has no whitespace and no '>'."""
     return bool(s) and not any(c.isspace() for c in s) and ">" not in s
@@ -123,6 +146,18 @@ def _handle_client(conn: socket.socket) -> None:
                 f.write(b"err invalid name\n")
             else:
                 f.write(f"rc {device_command(name)}\n".encode())
+        elif verb == "end":
+            result, _, reason = arg.partition(" ")
+            reason = reason.strip() or "closed by lava-mcp"
+            if (
+                result not in ("complete", "incomplete")
+                or ">" in reason
+                or "\n" in reason
+            ):
+                f.write(b"err invalid end\n")
+            else:
+                end_session(result, reason)
+                f.write(b"ok\n")
         elif verb == "signal":
             if not arg or ">" in arg or "\n" in arg:
                 f.write(b"err invalid signal\n")
@@ -174,15 +209,23 @@ def run_tunnel(argv: list[str], attempts: int, delay: float) -> int:
         proc = subprocess.Popen(argv, stdout=logf, stderr=logf)
         while True:
             try:
-                proc.wait(timeout=5)
+                proc.wait(timeout=1)
                 break
             except subprocess.TimeoutExpired:
                 pass
+            if _end_requested.is_set():
+                # give the `ok` reply a moment to travel back over the tunnel
+                time.sleep(1)
+                proc.terminate()
+                proc.wait()
+                return 0
             if _auth_denied_count(AUTOSSH_LOG, offset) >= AUTH_DENIED_LIMIT:
                 proc.terminate()
                 proc.wait()
                 emit("lava-mcp: the gateway no longer knows this session, ending it\n")
                 return 1
+        if _end_requested.is_set():
+            return 0
         emit(
             f"lava-mcp: gateway connection exited (attempt {i}), retrying in {delay}s\n"
         )

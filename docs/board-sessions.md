@@ -43,8 +43,9 @@ sequenceDiagram
     Board-->>MCP: exit status + stdout/stderr
     MCP-->>Agent: command output
 
-    Agent->>MCP: close_board_session(session_id)
-    MCP->>LAVA: cancel job (releases the board)
+    Agent->>MCP: close_board_session(session_id, result)
+    MCP->>Board: lava-session-end (the job ends itself)
+    MCP->>LAVA: wait for the job to finish (cancel only if it doesn't)
 ```
 
 Tools:
@@ -54,7 +55,12 @@ Tools:
 - `run_in_session(session_id, command)` — runs one command on the board's container
   (`qdl`, `fastboot`, `adb`, any shell); returns exit status, stdout and stderr.
 - `attach_shell(session_id)` — a live interactive PTY (see below).
-- `close_board_session(session_id)` — cancels the job and frees the board.
+- `close_board_session(session_id, result="complete", reason="")` — ends the job and
+  frees the board. The container ends its own job, `Complete` by default, or
+  `Incomplete` with `result="incomplete"` and `reason` as the failure comment. The
+  server waits up to 3 minutes for the job to finish and cancels it only if it
+  doesn't; the reply says which (`ended_by`: `session` or `cancel`) and gives the
+  job's final `job_state`, `job_health` and `failure_comment`.
 - `list_board_sessions()` — your open sessions.
 
 The container image + test definition live in this repo under `interactive/` (published
@@ -210,7 +216,7 @@ sequenceDiagram
     end
 
     Human->>MCP: close_board_session(session_id)
-    Note over MCP: revoke human key, cancel job (container destroyed)
+    Note over MCP: revoke human key, end the job (container destroyed)
 ```
 
 Human keys expire (`LAVA_MCP_GATEWAY_HUMAN_KEY_TTL`, default 1h) and are revoked on

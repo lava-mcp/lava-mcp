@@ -38,12 +38,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # WebSocket ProxyCommand (lava-ws-proxy). The supervisor manages the reverse tunnel and
 # lets agent ssh sessions run LAVA device commands (power_on/off, hard_reset, ...) and
 # emit signals via the dispatcher.
-COPY lava-gateway-connect lava-session-supervisor lava-device-command lava-signal \
+COPY lava-gateway-connect lava-session-supervisor lava-device-command lava-signal lava-session-end \
      lava-power-on lava-power-off lava-hard-reset lava-ws-proxy /usr/local/bin/
 RUN chmod +x /usr/local/bin/lava-gateway-connect \
         /usr/local/bin/lava-session-supervisor \
         /usr/local/bin/lava-device-command \
         /usr/local/bin/lava-signal \
+        /usr/local/bin/lava-session-end \
         /usr/local/bin/lava-power-on \
         /usr/local/bin/lava-power-off \
         /usr/local/bin/lava-hard-reset \
