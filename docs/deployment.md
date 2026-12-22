@@ -69,16 +69,6 @@ An explicit `--url`/`--token` (or `LAVA_URL`/`LAVA_TOKEN`) wins over the identit
 an identity's token is only sent to its own instance. lava-mcp only reads the identity
 file.
 
-With a lavacli that loads commands from other packages (the `lavacli.commands` entry
-point, in lavacli after 3.4.0), installing lava-mcp also adds `lavacli lava-mcp`, which
-serves MCP over stdio for the chosen identity (lavacli still checks the server version
-first):
-
-```sh
-lavacli -i staging lava-mcp              # same tools as lava-mcp -i staging
-lavacli -i prod lava-mcp --read-only     # --read-only and --admin-tools work too
-```
-
 ### Claude Code
 
 ```sh
@@ -123,6 +113,32 @@ claude mcp add --transport http lava https://mcp.example.com/mcp \
 
 If the server is multi-tenant (no `LAVA_URL` set), also pass
 `--header "X-Lava-Url: https://lava.example.com"` to choose the instance.
+
+### Alternatively, via lavacli
+
+Installing lava-mcp also adds a `lavacli lava-mcp` command, which runs the same stdio
+server for a lavacli identity:
+
+```sh
+claude mcp add lava -- lavacli -i staging lava-mcp
+```
+
+```json
+{
+  "mcpServers": {
+    "lava": {
+      "command": "lavacli",
+      "args": ["-i", "staging", "lava-mcp"]
+    }
+  }
+}
+```
+
+`--read-only` and `--admin-tools` work here too. It needs a lavacli that loads commands
+from other packages (the `lavacli.commands` entry point): the first release after 3.4.0,
+or lavacli from its git master until then. lavacli checks the server's version over
+XML-RPC before it runs any command, so the instance's XML-RPC API must be reachable;
+lava-mcp itself then uses only the REST API.
 
 ## Run as a hosted service (HTTPS via Caddy)
 
