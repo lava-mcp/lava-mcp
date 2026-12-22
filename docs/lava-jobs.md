@@ -121,4 +121,8 @@ Read/observe: `whoami`, `version`, `list_devices`, `get_device`,
 `list_jobs`, `get_job`, `get_job_definition`, `get_job_logs` (with `tail`), `get_job_log_count`, `get_job_configuration`, `get_job_results`, `find_job_errors`, `get_job_stats`,
 `get_queue`, `get_running`, `get_lab_health`, `find_boot_template`, `validate_job`.
 
+`get_job_stats` leaves board-session jobs out of its finished counts and complete
+rate: they end however the session was closed, not by how the board did. Pass
+`include_sessions=true` to count them; `sessions_finished` always gives their counts.
+
 Write (omitted with `--read-only`): `submit_job`, `cancel_job`, `resubmit_job`.

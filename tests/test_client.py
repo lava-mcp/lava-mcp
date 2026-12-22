@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 import responses
 
@@ -520,6 +522,8 @@ def test_job_stats(client: LavaClient) -> None:
     def jobs(request):
         p = request.params
         assert p["requested_device_type__name"] == "qemu"
+        if "description__startswith" in p:
+            return 200, {}, '{"count": 0, "results": []}'
         if p.get("state") == "Finished":
             assert "end_time__gt" in p
             return 200, {}, '{"count": %d, "results": []}' % counts[p["health"]]
@@ -530,6 +534,45 @@ def test_job_stats(client: LavaClient) -> None:
     assert out["finished"] == counts
     assert out["complete_rate"] == 0.8
     assert out["queued"] == 1 and out["running"] == 1
+
+
+def _stats_with_sessions(request: Any) -> tuple[int, dict, str]:
+    counts = {"Complete": 8, "Incomplete": 2, "Canceled": 1}
+    sessions = {"Complete": 3, "Incomplete": 1, "Canceled": 0}
+    p = request.params
+    if p.get("state") != "Finished":
+        return 200, {}, '{"count": 0, "results": []}'
+    if p.get("description__startswith") == "lava-mcp interactive":
+        return 200, {}, '{"count": %d, "results": []}' % sessions[p["health"]]
+    return 200, {}, '{"count": %d, "results": []}' % counts[p["health"]]
+
+
+@responses.activate
+def test_job_stats_leaves_out_session_jobs(client: LavaClient) -> None:
+    responses.add_callback(responses.GET, BASE + "jobs/", callback=_stats_with_sessions)
+    out = client.job_stats()
+    assert out["finished"] == {"Complete": 5, "Incomplete": 1, "Canceled": 1}
+    assert out["sessions_finished"] == {"Complete": 3, "Incomplete": 1, "Canceled": 0}
+    assert out["complete_rate"] == round(5 / 7, 3)
+
+
+@responses.activate
+def test_job_stats_can_include_session_jobs(client: LavaClient) -> None:
+    responses.add_callback(responses.GET, BASE + "jobs/", callback=_stats_with_sessions)
+    out = client.job_stats(include_sessions=True)
+    assert out["finished"] == {"Complete": 8, "Incomplete": 2, "Canceled": 1}
+
+
+@responses.activate
+def test_job_stats_for_health_checks_skips_the_session_count(
+    client: LavaClient,
+) -> None:
+    responses.add_callback(responses.GET, BASE + "jobs/", callback=_stats_with_sessions)
+    out = client.job_stats(health_check=True)
+    assert out["sessions_finished"] == {}
+    assert not any(
+        "description__startswith" in c.request.params for c in responses.calls
+    )
 
 
 # built in pieces so the private-key hook doesn't take it for a real key

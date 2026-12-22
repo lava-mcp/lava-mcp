@@ -16,6 +16,9 @@ import yaml
 
 from .config import Config
 
+# Board-session jobs are named "<prefix> <session id>"; job_stats leaves them out
+SESSION_JOB_PREFIX = "lava-mcp interactive"
+
 # Log levels find_job_errors reports.
 _ERROR_LEVELS = ("error", "exception")
 
@@ -417,9 +420,15 @@ class LavaClient:
         device: str | None = None,
         submitter: str | None = None,
         health_check: bool | None = None,
+        include_sessions: bool = False,
     ) -> dict[str, Any]:
         """Job counts: what is queued and running now, and how the jobs that
-        finished in the last ``hours`` ended."""
+        finished in the last ``hours`` ended.
+
+        Board-session jobs end however the session was closed, not by how the
+        board did, so they are left out of the finished counts unless
+        ``include_sessions`` is set; ``sessions_finished`` gives their counts.
+        """
         filters: dict[str, Any] = {}
         if device_type:
             filters["requested_device_type__name"] = device_type
@@ -435,12 +444,22 @@ class LavaClient:
             return self._list("jobs/", 1, **filters, **extra)["count"]
 
         since = datetime.now(UTC) - timedelta(hours=hours)
-        finished = {
-            health: count(
-                state="Finished", health=health, end_time__gt=since.isoformat()
-            )
-            for health in ("Complete", "Incomplete", "Canceled")
-        }
+        healths = ("Complete", "Incomplete", "Canceled")
+        recent = {"state": "Finished", "end_time__gt": since.isoformat()}
+        finished = {health: count(**recent, health=health) for health in healths}
+        sessions: dict[str, int | None] = {}
+        # health checks are never sessions, so there is nothing to take out
+        if health_check is not True:
+            sessions = {
+                health: count(
+                    **recent, health=health, description__startswith=SESSION_JOB_PREFIX
+                )
+                for health in healths
+            }
+        if not include_sessions:
+            for health, n in sessions.items():
+                if finished[health] is not None and n:
+                    finished[health] = max(finished[health] - n, 0)
         total = sum(n or 0 for n in finished.values())
         return {
             "filters": {
@@ -448,11 +467,13 @@ class LavaClient:
                 "device": device,
                 "submitter": submitter,
                 "health_check": health_check,
+                "include_sessions": include_sessions,
             },
             "queued": count(state__in="Submitted,Scheduling,Scheduled"),
             "running": count(state__in="Running,Canceling"),
             "finished_since": since.isoformat(),
             "finished": finished,
+            "sessions_finished": sessions,
             "complete_rate": round(finished["Complete"] / total, 3) if total else None,
         }
 
