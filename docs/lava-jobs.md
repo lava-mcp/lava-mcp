@@ -58,6 +58,28 @@ specific board.
 `cancel_job` stops a queued or running job. A finished job's health is **Complete** (all
 passed) or **Incomplete** (something failed).
 
+### Ending a job early from a test
+
+On a LAVA that ships the `lava-job-end` test-shell helper, a test step can end the
+whole job at once:
+
+```yaml
+run:
+  steps:
+    - ./check-board || lava-job-end incomplete "board check failed"
+    - lava-job-end complete
+```
+
+The remaining steps, test definitions and actions are skipped, and the board is still
+powered off. `complete` ends the job Complete; `incomplete` ends it Incomplete, with
+the reason as the `error_msg` of its `lava/job` result. It works in lava-test-shell
+tests on the device and in docker test shells, is refused in multinode jobs, and does
+not work in `interactive:` tests.
+
+Not every LAVA has it. `read_lava_docs("lava_dispatcher/lava_test_shell/lava-job-end")`
+finds the helper only where the instance ships it. Elsewhere, `lava-test-raise <reason>`
+fails the job.
+
 ## Jobs are independent — no continuity
 
 The lab is shared and jobs are independent. Do **not** assume continuity across jobs:
