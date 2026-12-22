@@ -16,10 +16,13 @@ import asyncssh
 import pytest
 import responses
 import yaml
+from mcp.server.mcpserver.exceptions import ToolError
 
+from lava_mcp import server as lava_server
 from lava_mcp.config import Config
 from lava_mcp.gateway import (
     Gateway,
+    GatewayError,
     SessionManager,
     _GatewaySSHServer,
     forwarded_client_ip,
@@ -875,11 +878,15 @@ def test_mode1_dialout_over_websocket() -> None:
     assert session.status == "disconnected"
 
 
-def _close_session_server(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
+def _close_session_server(
+    monkeypatch: pytest.MonkeyPatch, kind: str = "board"
+) -> tuple[Any, Any]:
     server = build_server(Config(url="https://lava.example", gateway_enabled=True))
     gw = server._lava_gateway  # type: ignore[attr-defined]
     monkeypatch.setattr(gw, "ensure_started", lambda: None)
-    session = gw.manager.create(kind="board")
+    monkeypatch.setattr(lava_server, "SESSION_END_POLL", 0.0)
+    monkeypatch.setattr(lava_server, "SESSION_END_WAIT", 0.01)
+    session = gw.manager.create(kind=kind)
     session.job_id = 42
     responses.get(
         "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
@@ -887,11 +894,32 @@ def _close_session_server(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     return server, session
 
 
-def _call_close(server: Any, session_id: str) -> Any:
-    content = asyncio.run(
-        server.call_tool("close_board_session", {"session_id": session_id})
+def _call_close(server: Any, session_id: str, **args: Any) -> Any:
+    tool = (
+        "close_console_session" if args.pop("console", False) else "close_board_session"
     )
+    content = asyncio.run(server.call_tool(tool, {"session_id": session_id, **args}))
     return json.loads(content.content[0].text)
+
+
+def _job_state(state: str, health: str, comment: str | None = None) -> None:
+    responses.get(
+        "https://lava.example/api/v0.2/jobs/42/",
+        json={"id": 42, "state": state, "health": health, "failure_comment": comment},
+    )
+
+
+def _mock_cancel() -> list[Any]:
+    calls: list[Any] = []
+    for method in (responses.GET, responses.POST):
+        calls.append(
+            responses.add(
+                method,
+                "https://lava.example/api/v0.2/jobs/42/cancel/",
+                json={"message": "Job cancel signal sent."},
+            )
+        )
+    return calls
 
 
 @responses.activate
@@ -901,6 +929,7 @@ def test_close_board_session_keeps_session_when_cancel_fails(
     # A failed cancel must not drop the session, or the job holds the board
     # until its timeout with no way to retry the close.
     server, session = _close_session_server(monkeypatch)
+    _job_state("Running", "Unknown")
     for method in (responses.GET, responses.POST):
         responses.add(
             method, "https://lava.example/api/v0.2/jobs/42/cancel/", status=405
@@ -912,19 +941,163 @@ def test_close_board_session_keeps_session_when_cancel_fails(
 
 
 @responses.activate
-def test_close_board_session_cancels_then_removes(
+def test_close_board_session_cancels_when_not_connected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     server, session = _close_session_server(monkeypatch)
-    for method in (responses.GET, responses.POST):
-        responses.add(
-            method,
-            "https://lava.example/api/v0.2/jobs/42/cancel/",
-            json={"message": "Job cancel signal sent."},
-        )
+    _job_state("Running", "Unknown")
+    cancels = _mock_cancel()
     out = _call_close(server, session.session_id)
     assert out["closed"] is True
+    assert out["ended_by"] == "cancel"
+    assert sum(c.call_count for c in cancels) == 1
     assert server._lava_gateway.manager.get(session.session_id) is None
+
+
+@responses.activate
+def test_close_board_session_ends_the_job_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, session = _close_session_server(monkeypatch)
+    session.status = "connected"
+    commands: list[str] = []
+
+    async def fake_run(session_id: str, command: str, timeout: float = 120) -> Any:
+        commands.append(command)
+        return {"exit_status": 0, "stdout": "ok\n", "stderr": ""}
+
+    monkeypatch.setattr(server._lava_gateway, "run", fake_run)
+    _job_state("Finished", "Complete")
+    cancels = _mock_cancel()
+    out = _call_close(server, session.session_id)
+    assert commands == ["lava-session-end complete"]
+    assert out["closed"] is True
+    assert out["ended_by"] == "session"
+    assert out["job_health"] == "Complete"
+    assert sum(c.call_count for c in cancels) == 0
+
+
+@responses.activate
+def test_close_board_session_incomplete_passes_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, session = _close_session_server(monkeypatch)
+    session.status = "connected"
+    commands: list[str] = []
+
+    async def fake_run(session_id: str, command: str, timeout: float = 120) -> Any:
+        commands.append(command)
+        # the tunnel drops as the job ends
+        raise GatewayError("connection lost")
+
+    monkeypatch.setattr(server._lava_gateway, "run", fake_run)
+    _job_state("Finished", "Incomplete", "flash failed")
+    out = _call_close(
+        server,
+        session.session_id,
+        result="incomplete",
+        reason="flash 'failed'>\nnow",
+    )
+    assert commands == ["lava-session-end incomplete 'flash failed now'"]
+    assert out["ended_by"] == "session"
+    assert out["job_health"] == "Incomplete"
+    assert out["failure_comment"] == "flash failed"
+
+
+@responses.activate
+def test_close_board_session_cancels_if_the_job_does_not_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, session = _close_session_server(monkeypatch)
+    session.status = "connected"
+
+    async def fake_run(session_id: str, command: str, timeout: float = 120) -> Any:
+        return {"exit_status": 0, "stdout": "ok\n", "stderr": ""}
+
+    monkeypatch.setattr(server._lava_gateway, "run", fake_run)
+    _job_state("Running", "Unknown")
+    cancels = _mock_cancel()
+    out = _call_close(server, session.session_id)
+    assert out["ended_by"] == "cancel"
+    assert sum(c.call_count for c in cancels) == 1
+
+
+@responses.activate
+def test_close_board_session_rejects_a_bad_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, session = _close_session_server(monkeypatch)
+    with pytest.raises(ToolError):
+        _call_close(server, session.session_id, result="pass")
+    assert server._lava_gateway.manager.get(session.session_id) is session
+
+
+@responses.activate
+def test_close_console_session_types_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    server, session = _close_session_server(monkeypatch, kind="console")
+    typed: list[str] = []
+
+    def fake_type(session_id: str, text: str) -> bool:
+        typed.append(text)
+        return True
+
+    monkeypatch.setattr(server._lava_gateway, "type_on_console", fake_type)
+    _job_state("Finished", "Complete")
+    out = _call_close(server, session.session_id, console=True)
+    assert typed == ["\x03\x15exit\n"]
+    assert out["closed"] is True
+    assert out["ended_by"] == "session"
+    assert out["job_health"] == "Complete"
+
+
+@responses.activate
+def test_close_console_session_raises_with_the_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, session = _close_session_server(monkeypatch, kind="console")
+    typed: list[str] = []
+
+    def fake_type(session_id: str, text: str) -> bool:
+        typed.append(text)
+        return True
+
+    monkeypatch.setattr(server._lava_gateway, "type_on_console", fake_type)
+    _job_state("Finished", "Incomplete", "it's broken")
+    out = _call_close(
+        server,
+        session.session_id,
+        console=True,
+        result="incomplete",
+        reason="it's broken",
+    )
+    assert typed == ["\x03\x15lava-test-raise 'its broken'\n"]
+    assert out["job_health"] == "Incomplete"
+
+
+@responses.activate
+def test_close_console_session_can_leave_the_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, session = _close_session_server(monkeypatch, kind="console")
+    cancels = _mock_cancel()
+    out = _call_close(server, session.session_id, console=True, end_job=False)
+    assert out["closed"] is True
+    assert "ended_by" not in out
+    assert sum(c.call_count for c in cancels) == 0
+
+
+@responses.activate
+def test_close_console_session_paired_with_a_board_leaves_the_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server, console = _close_session_server(monkeypatch, kind="console")
+    board = server._lava_gateway.manager.create(kind="board")
+    board.console_session_id = console.session_id
+    cancels = _mock_cancel()
+    out = _call_close(server, console.session_id, console=True)
+    assert out["closed"] is True
+    assert "ended_by" not in out
+    assert sum(c.call_count for c in cancels) == 0
 
 
 @responses.activate
@@ -1306,3 +1479,65 @@ def test_attach_console_keeps_the_key_out_of_the_result(
         script_key_url = out["connect_script"].split("KEY_URL = '")[1].split("'")[0]
         script_key = http.get("/mcp/connect/" + script_key_url.rsplit("/", 1)[1])
         assert script_key.text == key.text
+
+
+def _load_supervisor() -> Any:
+    from importlib.machinery import SourceFileLoader
+
+    path = (
+        Path(__file__).resolve().parent.parent
+        / "interactive"
+        / "lava-session-supervisor"
+    )
+    loader = SourceFileLoader("lava_session_supervisor", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def _supervisor_request(sup: Any, line: str) -> str:
+    import socket
+
+    ours, theirs = socket.socketpair()
+    with ours:
+        ours.sendall(line.encode())
+        sup._handle_client(theirs)
+        return ours.recv(100).decode()
+
+
+@pytest.mark.parametrize(
+    ("line", "markers"),
+    [
+        (
+            "end complete\n",
+            ["<LAVA_SIGNAL_TESTCASE TEST_CASE_ID=lava-mcp-session RESULT=pass>"],
+        ),
+        (
+            "end incomplete flash failed\n",
+            [
+                "<LAVA_SIGNAL_TESTCASE TEST_CASE_ID=lava-mcp-session RESULT=fail>",
+                "<LAVA_SIGNAL_TESTRAISE flash failed>",
+            ],
+        ),
+    ],
+)
+def test_supervisor_end_signals_the_job(line: str, markers: list[str]) -> None:
+    sup = _load_supervisor()
+    emitted: list[str] = []
+    sup.emit = emitted.append
+    assert _supervisor_request(sup, line) == "ok\n"
+    signals = [e.strip() for e in emitted if e.startswith("<LAVA_SIGNAL_")]
+    assert signals == markers
+    assert sup._end_requested.is_set()
+
+
+@pytest.mark.parametrize("line", ["end pass\n", "end incomplete a>b\n", "end\n"])
+def test_supervisor_end_rejects_bad_requests(line: str) -> None:
+    sup = _load_supervisor()
+    emitted: list[str] = []
+    sup.emit = emitted.append
+    assert _supervisor_request(sup, line) == "err invalid end\n"
+    assert not emitted
+    assert not sup._end_requested.is_set()
