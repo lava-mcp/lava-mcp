@@ -12,8 +12,8 @@ from .config import Config, lavacli_identity
 from .server import build_http_app, build_server
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Parse the command line and run the server over stdio or HTTP."""
+def setup_logging() -> None:
+    """Log to stderr at $LAVA_MCP_LOG_LEVEL, asyncssh included."""
     # Send lava-mcp logs (incl. the gateway's connection accept/reject lines) to
     # stderr so they appear in `docker logs`. Level via LAVA_MCP_LOG_LEVEL.
     level = os.environ.get("LAVA_MCP_LOG_LEVEL", "INFO").upper()
@@ -30,6 +30,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:  # never let logging setup break startup
         pass
 
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Parse the command line and run the server over stdio or HTTP."""
+    setup_logging()
     parser = argparse.ArgumentParser(
         prog="lava-mcp",
         description="MCP server exposing a LAVA instance to agents.",
