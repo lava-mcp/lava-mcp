@@ -67,7 +67,8 @@ Read/observe: `whoami`, `version`, `list_devices`, `get_device`,
 `get_queue`, `get_running`, `get_lab_health`, `find_boot_template`, `validate_job`,
 `list_remote_artifact_tokens`.
 
-Write: `submit_job`, `cancel_job`, `resubmit_job`.
+Write: `submit_job`, `cancel_job`, `resubmit_job`. These, and the session close and
+`delete_artifact` tools, are on by default; admin tools are not.
 
 `--read-only` leaves only the tools that read: it drops the write and admin tools, every
 board session and console tool, and `create_artifact_upload`/`delete_artifact`. Every

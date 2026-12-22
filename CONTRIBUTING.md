@@ -19,10 +19,12 @@ apply to every contributor, whether a change is written by hand or with tools.
   return a secret (a session key, an upload token) says so in its description, and
   nothing else repeats it.
 - **Safe by default.** Every tool has a title and annotations saying whether it
-  reads, writes or destroys (`_TOOL_INFO` in `lava_mcp/server.py`). Admin tools are
-  off unless the operator turns them on, and read-only mode removes every tool that
-  writes. An admin write refuses to overwrite something that changed since it was
-  read.
+  reads, writes or destroys (`_TOOL_INFO` in `lava_mcp/server.py`), so a client can
+  ask before running one that changes things. Admin tools are off unless the operator
+  turns them on. The everyday destructive tools (`cancel_job`, the close-session
+  tools, `delete_artifact`) are on by default. They act with
+  the caller's own LAVA permissions, and sessions and artifacts only by their owner. Read-only mode removes every tool that writes. An
+  admin write refuses to overwrite something that changed since it was read.
 - Check a change against a non-production LAVA instance before it is released.
   Never test a tool that writes against a production instance.
 
@@ -30,7 +32,8 @@ apply to every contributor, whether a change is written by hand or with tools.
 
 - Write everything from scratch, working from LAVA's documentation and APIs.
 - Prefer readable over short: clear names, plain control flow, no clever one-liners.
-- Every function has a docstring saying what it does, in a sentence or two.
+- Every function has a docstring saying what it does, in a sentence or two. Test
+  functions are exempt: the test's name says what it checks.
 - Linting follows upstream LAVA: ruff, pylint, pyupgrade, codespell, bandit and the
   standard pre-commit hooks, configured in `pyproject.toml`.
 - Every change comes with unit tests in `tests/`, with LAVA's HTTP API mocked
