@@ -37,6 +37,7 @@ optional-dependencies.dev = [
   "types-requests",
 ]
 scripts.lava-mcp = "lava_mcp.cmdline:main"
+entry-points."lavacli.commands".lava-mcp = "lava_mcp.lavacli_plugin"
 
 [tool.setuptools]
 packages.find.include = [ "lava_mcp*" ]

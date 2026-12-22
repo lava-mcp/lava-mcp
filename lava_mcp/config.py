@@ -44,6 +44,12 @@ def lavacli_identity(name: str) -> tuple[str, str | None]:
     entry = identities.get(name) if isinstance(identities, dict) else None
     if not isinstance(entry, dict) or not entry.get("uri"):
         raise ValueError(f"no lavacli identity {name!r} with a uri in {path}")
+    return lavacli_entry_url_and_token(entry)
+
+
+def lavacli_entry_url_and_token(entry: dict) -> tuple[str, str | None]:
+    """The (url, token) of one lavacli identity entry: its ``uri`` reduced to the
+    instance's base URL, and its ``token`` key or the password in the uri."""
     uri = urlsplit(str(entry["uri"]))
     rpc_path = uri.path.rstrip("/")
     if rpc_path.endswith("/RPC2"):

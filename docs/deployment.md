@@ -67,8 +67,17 @@ lava-mcp                           # no URL or identity: tries the `default` ide
 
 An explicit `--url`/`--token` (or `LAVA_URL`/`LAVA_TOKEN`) wins over the identity, and
 an identity's token is only sent to its own instance. lava-mcp only reads the identity
-file: lavacli itself doesn't call lava-mcp, so you use the two side by side with one
-set of identities.
+file.
+
+With a lavacli that loads commands from other packages (the `lavacli.commands` entry
+point, in lavacli after 3.4.0), installing lava-mcp also adds `lavacli lava-mcp`, which
+serves MCP over stdio for the chosen identity (lavacli still checks the server version
+first):
+
+```sh
+lavacli -i staging lava-mcp              # same tools as lava-mcp -i staging
+lavacli -i prod lava-mcp --read-only     # --read-only and --admin-tools work too
+```
 
 ### Claude Code
 
