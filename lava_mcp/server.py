@@ -33,6 +33,7 @@ from .client import LavaClient, LavaError, client_from, ser2net_endpoint
 from .config import Config, server_version
 from .gateway import Gateway, GatewayError
 from .jobs import build_downloads_action, build_interactive_job, download_label
+from .prompts import register_prompts
 from .source import LavaSourceMirror, RemoteLavaDocs
 from .tickets import TicketStore
 from .wsproxy import PROXY_SCRIPT, build_connect_script
@@ -1504,11 +1505,15 @@ def build_server(config: Config) -> MCPServer:
         device_type: str | None = None,
         metadata: dict | None = None,
         limit: int = 25,
+        device: str | None = None,
+        health_check: bool | None = None,
     ) -> Any:
         """List test jobs, newest first, with optional filters.
 
         state is e.g. Submitted/Scheduling/Scheduled/Running/Canceling/Finished;
-        health is Unknown/Complete/Incomplete/Canceled.
+        health is Unknown/Complete/Incomplete/Canceled. device is the hostname of
+        the board a job ran on; health_check=true lists only health checks, false
+        leaves them out.
 
         metadata filters on the job's metadata dict (what submitters record about a
         build/source — see get_job): pass {key: value}, each becomes a LAVA
@@ -1528,6 +1533,8 @@ def build_server(config: Config) -> MCPServer:
             # value is matched against the user id; match the name instead.
             submitter__username=submitter,
             requested_device_type=device_type,
+            actual_device=device,
+            health_check=None if health_check is None else str(health_check).lower(),
             **_metadata_filters(metadata),
         )
 
@@ -2914,6 +2921,7 @@ def build_server(config: Config) -> MCPServer:
                 return {"purged": False, "reason": "unknown bug id"}
             return {"purged": True, "bug_id": bug_id}
 
+    register_prompts(mcp, sessions=gateway is not None and not config.read_only)
     return mcp
 
 

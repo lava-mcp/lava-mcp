@@ -44,6 +44,9 @@ Each feature is documented on its own page:
 - **[LAVA docs & source mirror](docs/lava-source-docs.md)** — `read_lava_docs` serves
   the deployed LAVA's documentation and source from a local git mirror at the exact
   deployed ref.
+- **[Prompts](docs/prompts.md)** — ready-made workflows a client offers as slash
+  commands: triage a job, compare two jobs, check a board or the lab, choose a boot
+  template, verify a build, open a board session.
 - **[Bug-report inbox](docs/bug-reports.md)** — agents file short, text-only reports
   about lava-mcp/LAVA issues (attributed to their LAVA user) for an operator to review
   and reply to; the filer reads the reply back, so it's a short conversation. Strictly
@@ -63,7 +66,7 @@ Supporting docs:
 
 Read/observe: `whoami`, `version`, `list_devices`, `get_device`,
 `get_device_dictionary`, `get_qdl_info`, `list_device_types`, `list_workers`, `list_tags`,
-`list_jobs`, `get_job`, `get_job_definition`, `get_job_logs` (with `tail`), `get_job_log_count`, `get_job_configuration`, `get_job_results`, `find_job_errors`, `get_job_stats`,
+`list_jobs` (by device, health check, metadata), `get_job`, `get_job_definition`, `get_job_logs` (with `tail`), `get_job_log_count`, `get_job_configuration`, `get_job_results`, `find_job_errors`, `get_job_stats`,
 `get_queue`, `get_running`, `get_lab_health`, `find_boot_template`, `validate_job`,
 `list_remote_artifact_tokens`.
 
@@ -96,6 +99,10 @@ set, otherwise fetched from upstream LAVA's GitLab project at the instance's ver
 Bug reports (on by default): `report_bug`, `my_bug_reports` (read your own + any reply);
 operators also get `list_bug_reports`, `respond_bug_report`, `resolve_bug_report`,
 `purge_bug_report`.
+
+Prompts: `triage_job`, `compare_jobs`, `board_health`, `lab_health`,
+`choose_boot_template`, `verify_build`, and `board_session` with the gateway. See
+[docs/prompts.md](docs/prompts.md).
 
 ## Contributing
 
