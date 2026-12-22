@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from .client import SESSION_JOB_PREFIX
 from .config import Config
 from .gateway import BoardSession
 
@@ -102,7 +103,7 @@ def build_interactive_job(
     }
     job: dict[str, Any] = {
         "device_type": device_type,
-        "job_name": f"lava-mcp interactive {session.session_id}",
+        "job_name": f"{SESSION_JOB_PREFIX} {session.session_id}",
         "timeouts": {
             "job": {"minutes": timeout_minutes},
             "action": {"minutes": timeout_minutes},

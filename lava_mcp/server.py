@@ -1663,17 +1663,21 @@ def build_server(config: Config) -> MCPServer:
         device: str | None = None,
         submitter: str | None = None,
         health_check: bool | None = None,
+        include_sessions: bool = False,
     ) -> Any:
         """Job counts, optionally for one device type, device or submitter, or
         only health checks: queued and running now, and how jobs that finished in
         the last ``hours`` ended (Complete/Incomplete/Canceled, with the complete
-        rate)."""
+        rate). Board-session jobs end however the session was closed, so they are
+        left out of the finished counts and the rate unless include_sessions is
+        true; sessions_finished counts them separately."""
         return client().job_stats(
             hours=hours,
             device_type=device_type,
             device=device,
             submitter=submitter,
             health_check=health_check,
+            include_sessions=include_sessions,
         )
 
     @tool()
