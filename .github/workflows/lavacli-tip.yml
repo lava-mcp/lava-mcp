@@ -1,0 +1,36 @@
+name: lavacli tip
+
+# Check that lavacli's development tip can run lava-mcp as `lavacli lava-mcp`,
+# through its lavacli.commands entry point, over stdio against a stub LAVA.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lavacli-lava-mcp:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install lava-mcp and lavacli from its master branch
+        run: |
+          pip install -e ".[dev]" "lavacli @ git+https://gitlab.com/lava/lavacli.git@master"
+          echo "lavacli $(git ls-remote https://gitlab.com/lava/lavacli.git refs/heads/master | cut -c1-12)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check lavacli loads the lava-mcp command
+        run: lavacli --help | grep -q "lava-mcp" || { echo "::error::lavacli tip did not load the lava-mcp command"; exit 1; }
+
+      - name: Run lava-mcp through lavacli
+        env:
+          LAVA_MCP_REQUIRE_LAVACLI: "1"
+        run: python -m pytest -v tests/test_lavacli_tip.py -p no:cacheprovider
