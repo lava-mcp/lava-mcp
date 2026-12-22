@@ -173,7 +173,8 @@ pages).
 definitions) and what to keep (artifact auth headers: list the token NAMES the job \
 needs, and check the user has them with `list_remote_artifact_tokens`. Never give \
 values; storage and partition parameters; timeouts; tags).
-5. Ask before submitting. If the user wants it, run `validate_job` first.
+5. If a test should be able to stop the job early, check whether this LAVA has `lava-job-end`: `read_lava_docs("lava_dispatcher/lava_test_shell/lava-job-end")` succeeds only where it does. If so, a test step can run `lava-job-end complete|incomplete [reason]` to end the job at once (later steps and actions are skipped; the board is still powered off). It is refused in multinode jobs and does not work in `interactive:` tests. Without it, use `lava-test-raise` to fail the job.
+6. Ask before submitting. If the user wants it, run `validate_job` first.
 """)
 
 

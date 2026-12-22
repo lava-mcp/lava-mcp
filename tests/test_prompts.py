@@ -84,6 +84,14 @@ def test_prompts_render(name: str, args: dict[str, str], expected: str) -> None:
     assert "{" not in text.replace("{{", "")
 
 
+def test_choose_boot_template_mentions_lava_job_end() -> None:
+    text = _render(
+        Config(url="https://x"), "choose_boot_template", {"device_type": "rb1"}
+    )
+    assert "lava_dispatcher/lava_test_shell/lava-job-end" in text
+    assert "refused in multinode" in text
+
+
 def test_board_session_prompt_renders() -> None:
     cfg = Config(url="https://x", gateway_enabled=True)
     text = _render(cfg, "board_session", {"device_type": "rb1", "console": "true"})
