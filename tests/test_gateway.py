@@ -992,6 +992,21 @@ def test_close_board_session_incomplete_passes_the_reason(
 
     monkeypatch.setattr(server._lava_gateway, "run", fake_run)
     _job_state("Finished", "Incomplete", "flash failed")
+    responses.get(
+        "https://lava.example/api/v0.2/jobs/42/tests/",
+        json={
+            "count": 2,
+            "next": None,
+            "results": [
+                {"name": "job", "metadata": "definition: 0_mine\ncase: job\n"},
+                {
+                    "name": "job",
+                    "metadata": "definition: lava\ncase: job\nresult: fail\n"
+                    "error_msg: flash failed now\nerror_type: Test\n",
+                },
+            ],
+        },
+    )
     out = _call_close(
         server,
         session.session_id,
@@ -1002,6 +1017,7 @@ def test_close_board_session_incomplete_passes_the_reason(
     assert out["ended_by"] == "session"
     assert out["job_health"] == "Incomplete"
     assert out["failure_comment"] == "flash failed"
+    assert out["job_error"] == {"error_type": "Test", "error_msg": "flash failed now"}
 
 
 @responses.activate

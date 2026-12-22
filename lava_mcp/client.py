@@ -366,6 +366,25 @@ class LavaClient:
         """One page of a job's test cases."""
         return self._list(f"jobs/{job_id}/tests/", limit)
 
+    def job_error(self, job_id: int | str) -> dict[str, Any] | None:
+        """The error_type and error_msg of a failed job's ``lava/job`` result.
+
+        A job failed by its test shell (lava-test-raise, a session closed as
+        incomplete) gets its reason here, not in its failure comment.
+        """
+        rows = self._list(f"jobs/{job_id}/tests/", 20, name="job", result="fail")
+        for row in rows["results"]:
+            try:
+                meta = yaml.safe_load(row.get("metadata") or "") or {}
+            except yaml.YAMLError:
+                continue
+            if isinstance(meta, dict) and meta.get("definition") == "lava":
+                return {
+                    "error_type": meta.get("error_type"),
+                    "error_msg": meta.get("error_msg"),
+                }
+        return None
+
     def find_job_errors(self, job_id: int | str, limit: int = 50) -> dict[str, Any]:
         """Where a job went wrong: its failure comment, error and exception log
         entries (with their line numbers), and failed test cases by suite."""

@@ -880,12 +880,19 @@ async def _end_session_job(
         await asyncio.to_thread(cl.cancel_job, job_id)
         job = await _wait_for_job_end(cl, job_id)
     job = job or {}
-    return {
+    ending = {
         "ended_by": ended_by,
         "job_state": job.get("state"),
         "job_health": job.get("health"),
         "failure_comment": job.get("failure_comment"),
     }
+    if job.get("health") == "Incomplete":
+        # a reason given by the job itself is on its lava/job result instead
+        try:
+            ending["job_error"] = await asyncio.to_thread(cl.job_error, job_id)
+        except LavaError:
+            ending["job_error"] = None
+    return ending
 
 
 def _ref_from_version(version: Any) -> str:
