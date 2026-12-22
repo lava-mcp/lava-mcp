@@ -566,6 +566,21 @@ def test_list_jobs_filters_submitter_by_username() -> None:
 
 
 @responses.activate
+def test_list_jobs_filters_on_device_and_health_check() -> None:
+    responses.get(
+        "https://lava.example/api/v0.2/jobs/",
+        json={"count": 0, "next": None, "results": []},
+    )
+    server = build_server(Config(url="https://lava.example", token="t"))
+    asyncio.run(
+        server.call_tool("list_jobs", {"device": "rb1-08", "health_check": False})
+    )
+    params = responses.calls[0].request.params
+    assert params["actual_device"] == "rb1-08"
+    assert params["health_check"] == "false"
+
+
+@responses.activate
 def test_find_boot_template_filters_on_requested_device_type() -> None:
     # TestJob has no device_type field, and LAVA ignores undeclared filters,
     # so the device type must go in requested_device_type.

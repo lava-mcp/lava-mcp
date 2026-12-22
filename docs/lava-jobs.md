@@ -96,6 +96,9 @@ repack, sign, inject a config — and the modified files are used by later actio
 
 ## Searching jobs by metadata
 
+`list_jobs(device=...)` lists the jobs that ran on one board, and
+`list_jobs(health_check=true)` only health checks (`false` leaves them out).
+
 `list_jobs(metadata={...})` filters on the job's `metadata` dict (what submitters record
 about a build/source). Each `{key: value}` becomes a LAVA `metadata__<key>` query. The
 key may be nested and/or carry a Django lookup with `__`:
