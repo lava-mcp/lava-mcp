@@ -23,6 +23,12 @@ the tool only mints an **upload ticket**, and you push the file with an HTTP `PU
 - `list_artifacts()` shows your artifacts (id, filename, size, state, expiry).
 - `delete_artifact(artifact_id)` removes it early and revokes its LAVA token.
 
+Each download is logged when it ends, at INFO: artifact id, status, bytes sent,
+seconds, MB/s, client address (the proxy's `X-Real-Ip` if set), whether it was a Range
+request, and the User-Agent. Each tool call is logged with its name, outcome and
+duration (never its arguments). `docker logs <lava-mcp> | grep 'artifact GET'` gives
+per-download speeds.
+
 ## Security & retention model
 
 There is no way at the HTTP layer to prove a fetcher is the LAVA dispatcher rather than
