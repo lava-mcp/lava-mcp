@@ -984,6 +984,62 @@ def _token_names_only(rows: Any) -> list[dict]:
     ]
 
 
+def _log_tool_call(name: str, outcome: str, start: float) -> None:
+    """Log a tool call's name, outcome (ok, failed or error) and duration."""
+    logger.info("tool %s %s in %.2fs", name, outcome, time.monotonic() - start)
+
+
+def _client_address(request: Any) -> str:
+    """The client's address: Caddy's X-Real-Ip if set, else the peer address."""
+    real = request.headers.get("x-real-ip", "").strip()
+    if real:
+        return real[:64]
+    return request.client.host if request.client else "?"
+
+
+class _TimedDownload:
+    """Wrap an ASGI response to log how many bytes it sent, and how fast."""
+
+    def __init__(
+        self, inner: Any, artifact_id: str, client: str, agent: str, ranged: bool
+    ) -> None:
+        self.inner = inner
+        self.artifact_id = artifact_id
+        self.client = client
+        self.agent = agent
+        self.ranged = ranged
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        """Send the response, counting body bytes, and log when it ends."""
+        status, sent, start = 0, 0, time.monotonic()
+
+        async def counting_send(message: Any) -> None:
+            """Note the status and body size of each message on its way out."""
+            nonlocal status, sent
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            elif message["type"] == "http.response.body":
+                sent += len(message.get("body", b""))
+            await send(message)
+
+        try:
+            await self.inner(scope, receive, counting_send)
+        finally:
+            elapsed = time.monotonic() - start
+            logger.info(
+                "artifact GET %s status=%s bytes=%d seconds=%.1f rate=%.2fMB/s "
+                "client=%s range=%s ua=%r",
+                self.artifact_id,
+                status,
+                sent,
+                elapsed,
+                sent / elapsed / 1e6 if elapsed > 0 else 0.0,
+                self.client,
+                "yes" if self.ranged else "no",
+                self.agent[:80],
+            )
+
+
 def _register_artifact_routes(
     mcp: MCPServer, config: Config, artifacts: ArtifactStore
 ) -> None:
@@ -1058,10 +1114,16 @@ def _register_artifact_routes(
                     return JSONResponse(
                         {"error": "bound job finished"}, status_code=410
                     )
-        return FileResponse(
-            artifacts.blob_path(art),
-            filename=art.filename,
-            media_type="application/octet-stream",
+        return _TimedDownload(
+            FileResponse(
+                artifacts.blob_path(art),
+                filename=art.filename,
+                media_type="application/octet-stream",
+            ),
+            art.artifact_id,
+            _client_address(request),
+            request.headers.get("user-agent", ""),
+            "range" in request.headers,
         )
 
     async def _endpoint(request: Any) -> Any:
@@ -1217,20 +1279,32 @@ def build_server(config: Config) -> MCPServer:
                 @functools.wraps(fn)
                 async def run(*args: Any, **kwargs: Any) -> Any:
                     """Call the tool, turning an expected error into a ToolError."""
+                    start, outcome = time.monotonic(), "error"
                     try:
-                        return await fn(*args, **kwargs)
+                        result = await fn(*args, **kwargs)
+                        outcome = "ok"
+                        return result
                     except _EXPECTED_ERRORS as exc:
+                        outcome = "failed"
                         raise ToolError(str(exc)) from exc
+                    finally:
+                        _log_tool_call(fn.__name__, outcome, start)
 
             else:
 
                 @functools.wraps(fn)
                 def run(*args: Any, **kwargs: Any) -> Any:
                     """Call the tool, turning an expected error into a ToolError."""
+                    start, outcome = time.monotonic(), "error"
                     try:
-                        return fn(*args, **kwargs)
+                        result = fn(*args, **kwargs)
+                        outcome = "ok"
+                        return result
                     except _EXPECTED_ERRORS as exc:
+                        outcome = "failed"
                         raise ToolError(str(exc)) from exc
+                    finally:
+                        _log_tool_call(fn.__name__, outcome, start)
 
             return mcp.tool(title=title, annotations=annotations)(run)
 

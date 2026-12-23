@@ -660,6 +660,23 @@ def test_tool_failures_keep_lavas_reason() -> None:
 
 
 @responses.activate
+def test_tool_calls_are_logged_with_outcome_and_duration(caplog) -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    responses.get("https://x/api/v0.2/tags/", json={"results": [], "next": None})
+    server = build_server(Config(url="https://x"))
+    with caplog.at_level("INFO", logger="lava_mcp"):
+        asyncio.run(server.call_tool("list_tags", {}))
+        responses.replace(responses.GET, "https://x/api/v0.2/tags/", status=500)
+        with pytest.raises(ToolError):
+            asyncio.run(server.call_tool("list_tags", {}))
+    lines = [m for m in caplog.messages if m.startswith("tool list_tags")]
+    assert len(lines) == 2
+    assert lines[0].startswith("tool list_tags ok in ")
+    assert lines[1].startswith("tool list_tags failed in ")
+
+
+@responses.activate
 def test_token_registration_failure_does_not_log_lava_reply(tmp_path, caplog) -> None:
     responses.get(
         "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}

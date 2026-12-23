@@ -72,3 +72,24 @@ def test_get_before_upload_is_409_and_double_put_is_409(app_and_store) -> None:
     assert client.get(url, headers=hdr).status_code == 409  # not uploaded yet
     assert client.put(url, content=b"abc", headers=hdr).status_code == 200
     assert client.put(url, content=b"xyz", headers=hdr).status_code == 409  # again
+
+
+def test_download_is_logged_with_size_and_client(app_and_store, caplog) -> None:
+    client, store = app_and_store
+    art, token = store.create("big.img", 5, "alice")
+    store.store_bytes(art, b"12345")
+    url = f"/mcp/artifacts/{art.artifact_id}/big.img"
+    with caplog.at_level("INFO", logger="lava_mcp"):
+        r = client.get(
+            url,
+            headers={
+                "Authorization": token,
+                "X-Real-Ip": "203.0.113.7",
+                "User-Agent": "KissCache/v0.2",
+            },
+        )
+    assert r.status_code == 200
+    line = next(m for m in caplog.messages if m.startswith("artifact GET"))
+    assert art.artifact_id in line and "status=200" in line and "bytes=5" in line
+    assert "client=203.0.113.7" in line and "KissCache/v0.2" in line
+    assert "range=no" in line and token not in line
