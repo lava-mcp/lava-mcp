@@ -9,6 +9,7 @@ import sys
 from collections.abc import Sequence
 
 from .config import Config, lavacli_identity
+from .logredact import RedactSecrets, uvicorn_log_config
 from .server import build_http_app, build_server
 
 
@@ -21,6 +22,9 @@ def setup_logging() -> None:
         level=level,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # asyncssh logs exec requests in full, and they can carry a fetch token
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(RedactSecrets())
     # asyncssh keeps its own logger quiet by default; align it so gateway SSH
     # events (auth, port-forward decisions) surface in the same stream.
     try:
@@ -182,7 +186,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         import uvicorn
 
-        uvicorn.run(build_http_app(server, config), host=config.host, port=config.port)
+        uvicorn.run(
+            build_http_app(server, config),
+            host=config.host,
+            port=config.port,
+            log_config=uvicorn_log_config(),
+        )
     return 0
 
 
