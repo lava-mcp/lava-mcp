@@ -4,7 +4,7 @@ requires = [ "setuptools>=61" ]
 
 [project]
 name = "lava-mcp"
-version = "1.0a2"
+version = "1.0a3"
 description = "MCP server exposing a LAVA instance to agents"
 readme = "README.md"
 license = "MIT"
