@@ -40,6 +40,11 @@ first run; raw-ssh users get a separate one. Each URL serves its file once, an u
 one expires after 15 minutes, and the ticket is 32 random bytes. Tickets are held in memory only, so
 a restart drops them.
 
+Log lines are redacted before they are written (`lava_mcp/logredact.py`): auth
+headers, bearer tokens and `/mcp/connect/<ticket>` paths become `<redacted>`. This
+covers uvicorn's access log and asyncssh, which logs each exec request's command line
+in full, including the fetch commands `run_in_session` runs.
+
 ## Enforced controls (and where)
 
 - **Loopback-only reverse tunnel** — `_GatewaySSHServer.server_requested` refuses any
