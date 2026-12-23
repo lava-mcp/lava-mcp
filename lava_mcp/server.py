@@ -1048,7 +1048,9 @@ def _register_artifact_routes(
             lava = _server_client()
             if lava is not None:
                 try:
-                    state = (lava.get_job(art.bind_job_id) or {}).get("state")
+                    # off the event loop, which is also sending other downloads
+                    job = await asyncio.to_thread(lava.get_job, art.bind_job_id)
+                    state = (job or {}).get("state")
                 except LavaError:
                     state = None
                 if state in _TERMINAL_JOB_STATES:

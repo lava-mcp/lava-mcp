@@ -24,6 +24,7 @@ time. That wiring lives in the server tools; this module only owns the bytes.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -392,7 +393,8 @@ class ArtifactStore:
                                 reason="insufficient_disk",
                                 details={"received_bytes": written},
                             )
-                    fh.write(chunk)
+                    # a slow disk must not hold up the downloads on the same loop
+                    await asyncio.to_thread(fh.write, chunk)
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(part, self._blob_path(art.artifact_id))
