@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import pytest
 import responses
 
-from lava_mcp.client import LavaError
+from lava_mcp.client import LavaError, ser2net_endpoint
 from lava_mcp.config import Config
 from lava_mcp.server import (
     _WS_NOT_CONFIGURED,
@@ -18,6 +19,7 @@ from lava_mcp.server import (
     _presented_token,
     _ref_from_version,
     _require_owner,
+    _require_proxyable_console,
     _require_remote_access_device,
     _require_session_device,
     _require_test_services_device,
@@ -292,6 +294,67 @@ def test_require_remote_access_device_noop_when_gate_disabled() -> None:
     client = _FakeDevicesClient(count=0)
     _require_remote_access_device(client, "qcs6490", "")  # empty tag disables the gate
     assert not client.calls
+
+
+class _FakeProxyClient:
+    """Stub LavaClient whose boards map to a console connection command (None: the
+    device has none), or to an exception if its dictionary can't be read."""
+
+    def __init__(self, boards: dict[str, Any], count: int | None = None) -> None:
+        self._boards = boards
+        self._count = len(boards) if count is None else count
+        self.filters: dict[str, Any] = {}
+
+    def list_devices(self, limit: int = 50, **filters: Any) -> dict[str, Any]:
+        self.filters = filters
+        return {
+            "count": self._count,
+            "results": [{"hostname": host} for host in self._boards],
+        }
+
+    def console_connection_command(self, hostname: str) -> str | None:
+        command = self._boards[hostname]
+        if isinstance(command, Exception):
+            raise command
+        return command
+
+    def console_endpoint(self, hostname: str) -> tuple[str, str] | None:
+        return ser2net_endpoint(self.console_connection_command(hostname) or "")
+
+
+def test_require_proxyable_console_refuses_a_type_without_consoles() -> None:
+    client = _FakeProxyClient({"qemu-01": None, "qemu-02": None})
+    with pytest.raises(ValueError, match="no 'qemu' device has a serial console"):
+        _require_proxyable_console(client, "qemu")
+    assert client.filters == {"device_type": "qemu"}
+    # a board session only runs on tagged boards, so only those count
+    with pytest.raises(ValueError, match="qemu-01 has no command to connect"):
+        _require_proxyable_console(client, "qemu", None, "allow-remote-access")
+    assert client.filters["tags__name"] == "allow-remote-access"
+
+
+def test_require_proxyable_console_checks_only_the_named_device() -> None:
+    client = _FakeProxyClient({"a": "telnet ser2net 7095", "b": "conserver b"})
+    _require_proxyable_console(client, "board", "a")
+    with pytest.raises(ValueError, match="'conserver b'"):
+        _require_proxyable_console(client, "board", "b")
+
+
+@pytest.mark.parametrize(
+    "client",
+    [
+        # one usable console is enough: LAVA may pick that board
+        _FakeProxyClient({"a": None, "b": "telnet ser2net 7095"}),
+        # a board that can't be read may have one
+        _FakeProxyClient({"a": None, "b": LavaError("forbidden")}),
+        # and so may a board beyond the first page
+        _FakeProxyClient({"a": None}, count=51),
+        # no board at all is for LAVA to report
+        _FakeProxyClient({}),
+    ],
+)
+def test_require_proxyable_console_passes_unless_certain(client: Any) -> None:
+    _require_proxyable_console(client, "board")
 
 
 def test_require_test_services_device_passes_when_allowed() -> None:

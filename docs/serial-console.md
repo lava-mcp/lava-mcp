@@ -44,7 +44,8 @@ Flow:
 
 1. `check_serial_console_support(hostname)` — confirm the device allows Test Services and
    has a console the proxy can reach.
-2. `open_console_session()` mints a session and returns a `job_environment` block. Add it
+2. `open_console_session(device_type)` refuses if no board of that type has such a
+   console (QEMU devices have none), so you don't submit a job for nothing. It mints a session and returns a `job_environment` block. Add it
    to your deploy-and-boot job's top-level `environment:`, include the
    `interactive/ser2net-proxy` **services** block as the first action, and set the
    `SER2NET_*` vars for your lab. Submit the job.

@@ -544,6 +544,49 @@ def _require_remote_access_device(
 _SCHEDULABLE_HEALTH = ("Good", "Unknown")
 
 
+def _has_proxyable_console(client: LavaClient, hostname: str) -> bool:
+    """Whether the console proxy can reach the serial console of ``hostname``."""
+    return client.console_endpoint(hostname) is not None
+
+
+def _require_proxyable_console(
+    client: LavaClient,
+    device_type: str,
+    hostname: str | None = None,
+    remote_access_tag: str = "",
+) -> None:
+    """Refuse a console session that no board could serve.
+
+    Looks at ``hostname`` if given, else at the boards of ``device_type`` that carry
+    ``remote_access_tag`` (all of them if it is empty). The board is only known once
+    LAVA schedules the job, so this raises only if it is certain: every candidate was
+    read, and none has a console the proxy can reach.
+    """
+    unproxyable: list[str] = []
+    try:
+        if hostname:
+            hosts = [hostname]
+        else:
+            filters = {"tags__name": remote_access_tag} if remote_access_tag else {}
+            page = client.list_devices(device_type=device_type, limit=50, **filters)
+            hosts = [row["hostname"] for row in page["results"]]
+            if page.get("count", len(hosts)) > len(hosts):
+                return
+        for host in hosts:
+            if _has_proxyable_console(client, host):
+                return
+            unproxyable.append(host)
+        if not unproxyable:
+            return
+        command = client.console_connection_command(unproxyable[0])
+    except Exception:  # noqa: BLE001 - can't tell, so let LAVA's answer decide
+        return
+    note = _unproxyable_console_note({"hostname": unproxyable[0], "command": command})
+    if not hostname:
+        note = f"no {device_type!r} device has a serial console to proxy. E.g. {note}"
+    raise ValueError(note)
+
+
 def _require_session_device(
     client: LavaClient, device_type: str, hostname: str, tag: str
 ) -> None:
@@ -1966,6 +2009,14 @@ def build_server(config: Config) -> MCPServer:
                 _require_remote_access_device(
                     client(), device_type, config.remote_access_tag
                 )
+            if console:
+                await asyncio.to_thread(
+                    _require_proxyable_console,
+                    client(),
+                    device_type,
+                    device,
+                    config.remote_access_tag,
+                )
             await asyncio.to_thread(gateway.ensure_started)
             console_session = None
             if console:
@@ -2309,7 +2360,7 @@ def build_server(config: Config) -> MCPServer:
             """
             require_user(config.http_allow_users)
             allowed = client().allows_test_services(hostname)
-            proxyable = client().console_endpoint(hostname) is not None
+            proxyable = _has_proxyable_console(client(), hostname)
             problems = []
             if not allowed:
                 problems.append(
@@ -2362,6 +2413,9 @@ def build_server(config: Config) -> MCPServer:
             connects, call ``attach_console(session_id)``. Requires the device dict to
             allow Test Services (check_serial_console_support).
 
+            Pass `device_type` to be told now, not after the job has started, if none
+            of its boards has a serial console to proxy (QEMU devices have none).
+
             Pass `downloads` ({"url","headers"?} items) to also get a ready
             `deploy: to: downloads` action in add_to_job — the same way a board session
             pre-stages token-guarded artifacts, so LAVA (not you) fetches them with the
@@ -2373,6 +2427,10 @@ def build_server(config: Config) -> MCPServer:
             user = require_user(config.http_allow_users)
             if not config.gateway_ws_url:
                 return {"error": _WS_NOT_CONFIGURED}
+            if device_type:
+                await asyncio.to_thread(
+                    _require_proxyable_console, client(), device_type
+                )
             await asyncio.to_thread(gateway.ensure_started)
             session = gateway.manager.create(
                 device_type=device_type, kind="console", owner=user
