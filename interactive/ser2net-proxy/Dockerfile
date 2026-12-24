@@ -5,7 +5,7 @@
 # dials OUT (ssh -R) to the lava-mcp gateway so the console surfaces on the master.
 # ssh/autossh are baked in so nothing is installed at runtime (lab networks may block
 # egress). Published to ghcr.io/<owner>/lava-mcp/ser2net-proxy.
-FROM python:3.12-alpine
+FROM python:3.15-alpine
 
 RUN apk add --no-cache openssh-client autossh
 
