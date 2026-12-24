@@ -59,11 +59,11 @@ if you host them elsewhere.
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `LAVA_MCP_INTERACTIVE_IMAGE` | `interactive:<server build>` | Board-session container image. Defaults to the interactive image of the **running server's build**: `sha-<commit>` for a master image, the version for a release (`:latest` only if neither is known, e.g. an uninstalled dev checkout). |
+| `LAVA_MCP_INTERACTIVE_IMAGE` | `interactive:<server build>` | Board-session container image. Defaults to the interactive image of the **running server's build**: `sha-<commit>` for a master image, the version for a release (`:latest` for any other build, e.g. a dev checkout). |
 | `LAVA_MCP_INTERACTIVE_REPO` | `https://github.com/lava-mcp/lava-mcp.git` | Git repo the test definition / proxy compose are fetched from. |
 | `LAVA_MCP_INTERACTIVE_PATH` | `interactive/ssh-gateway.yaml` | Board test-definition path in that repo. |
-| `LAVA_MCP_INTERACTIVE_REF` | (server build) | Git revision (tag/branch/SHA) the fetched test definition and ser2net-proxy compose are pinned to. **Defaults to the running server's build** (its commit for a master image, its version for a release), so a deployed container pins its in-job assets to itself with no config. Set empty to leave assets unpinned (repo default branch, `:latest` images). |
-| `LAVA_MCP_INTERACTIVE_TAG` | (server build) | Tag of the interactive and ser2net-proxy images (the latter injected as `SER2NET_PROXY_TAG`). Defaults to `sha-<commit>` for a master image, else the version, else `LAVA_MCP_INTERACTIVE_REF` when that is set. |
+| `LAVA_MCP_INTERACTIVE_REF` | (server build) | Git revision (tag/branch/SHA) the fetched test definition and ser2net-proxy compose are pinned to. **Defaults to the running server's build** (its commit for a master image, its version for a release), so a deployed container pins its in-job assets to itself with no config. Any other build, e.g. a dev checkout, leaves them unpinned. Set empty to leave assets unpinned (repo default branch, `:latest` images). |
+| `LAVA_MCP_INTERACTIVE_TAG` | (server build) | Tag of the interactive and ser2net-proxy images (the latter injected as `SER2NET_PROXY_TAG`). Defaults to `sha-<commit>` for a master image, else the version for a release, else `LAVA_MCP_INTERACTIVE_REF` when that is set. |
 | `LAVA_MCP_BUILD_COMMIT` | (set in the image) | The commit a master server image was built from; CI bakes it in. Overriding it is only useful for testing. |
 
 ## Artifact store
