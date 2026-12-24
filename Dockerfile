@@ -4,7 +4,7 @@
 #           -e LAVA_URL=https://lava.example.com -e LAVA_TOKEN=... \
 #           -e LAVA_MCP_TRANSPORT=streamable-http -e LAVA_MCP_HOST=0.0.0.0 \
 #           lava-mcp
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 # git + ca-certificates: read_lava_docs mirrors the deployed LAVA source with git.
 # tini: a proper init as PID 1 to reap zombies. git spawns helper processes

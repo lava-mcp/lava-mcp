@@ -9,11 +9,9 @@ description = "MCP server exposing a LAVA instance to agents"
 readme = "README.md"
 license = "MIT"
 authors = [ { name = "Matt Hart" } ]
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 classifiers = [
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.11",
-  "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3.15",
@@ -44,7 +42,7 @@ packages.find.include = [ "lava_mcp*" ]
 
 # Lint settings follow upstream LAVA (gitlab.com/lava/lava), minus the Django parts.
 [tool.ruff]
-target-version = "py311"
+target-version = "py313"
 line-length = 88
 # Copies of wsproxy.PROXY_SCRIPT, kept byte-identical by a test.
 extend-exclude = [ "interactive/lava-ws-proxy", "interactive/ser2net-proxy/lava-ws-proxy" ]
@@ -107,7 +105,7 @@ main.disable = [
   "W1514",  # Using open without explicitly specifying an encoding
 ]
 main.jobs = 0
-main.py-version = "3.11"
+main.py-version = "3.13"
 main.recursive = true
 
 [tool.codespell]

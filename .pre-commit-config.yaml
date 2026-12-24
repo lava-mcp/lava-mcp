@@ -2,7 +2,7 @@
 minimum_pre_commit_version: "4.7.0"
 
 default_language_version:
-  python: python3.11
+  python: python3.13
 
 # Copies of wsproxy.PROXY_SCRIPT, kept byte-identical by a test.
 exclude: |
@@ -32,17 +32,17 @@ repos:
     rev: v3.22.0
     hooks:
     - id: pyupgrade
-      args: ["--py311-plus"]
+      args: ["--py313-plus"]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         args: [ "--fix", "--exit-non-zero-on-fix" ]
       - id: ruff-format
 
   - repo: https://github.com/pylint-dev/pylint
-    rev: v4.2.0
+    rev: v4.2.1
     hooks:
       - id: pylint
         additional_dependencies:
@@ -77,6 +77,6 @@ repos:
           - "--severity-level=medium"
 
   - repo: https://github.com/tox-dev/pyproject-fmt
-    rev: v2.31.4
+    rev: v2.31.6
     hooks:
       - id: pyproject-fmt
