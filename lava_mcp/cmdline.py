@@ -8,6 +8,7 @@ import os
 import sys
 from collections.abc import Sequence
 
+from . import __version__
 from .config import Config, lavacli_identity
 from .logredact import RedactSecrets, uvicorn_log_config
 from .server import build_http_app, build_server
@@ -42,6 +43,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="lava-mcp",
         description="MCP server exposing a LAVA instance to agents.",
     )
+    parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument(
         "--url", help="LAVA base URL (default: $LAVA_URL)", default=None
     )

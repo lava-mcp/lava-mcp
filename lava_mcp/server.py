@@ -27,10 +27,11 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from . import __version__
 from .artifacts import ArtifactError, ArtifactStore
 from .bugs import BugReportError, BugReportStore
 from .client import LavaClient, LavaError, client_from, ser2net_endpoint
-from .config import Config, server_version
+from .config import Config
 from .gateway import Gateway, GatewayError
 from .jobs import build_downloads_action, build_interactive_job, download_label
 from .prompts import register_prompts
@@ -1241,6 +1242,7 @@ def build_server(config: Config) -> MCPServer:
     ``read_only``. Interactive board-session tools are registered when the SSH
     gateway is enabled (hosted mode).
     """
+    logger.info("lava-mcp %s starting", __version__)
     gateway = Gateway(config) if config.gateway_enabled else None
     connect_tickets = TicketStore(ttl=900.0)
 
@@ -1263,7 +1265,7 @@ def build_server(config: Config) -> MCPServer:
     mcp = MCPServer(
         "lava",
         instructions=_docs_preamble(config) + _SERVER_INSTRUCTIONS,
-        version=server_version(),
+        version=__version__,
     )
 
     def tool() -> Any:

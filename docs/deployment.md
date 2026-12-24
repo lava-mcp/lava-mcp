@@ -10,6 +10,9 @@ HTTPS service. For the full list of environment variables and CLI flags see
 pip install -e .[dev]
 ```
 
+`lava-mcp --version` prints the installed version. A build that is not a release names
+its commit, e.g. `1.0a4.dev4+g2860723`.
+
 ## Credentials
 
 The LAVA **target** (`LAVA_URL`) is normally pinned to the instance a deployment

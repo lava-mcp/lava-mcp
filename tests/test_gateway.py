@@ -204,7 +204,7 @@ def test_from_env_pins_interactive_assets_to_server_version(monkeypatch) -> None
     # asset config in the environment.
     import lava_mcp.config as config_mod
 
-    monkeypatch.setattr(config_mod, "server_version", lambda: "0.9")
+    monkeypatch.setattr(config_mod, "release_version", lambda: "0.9")
     for var in (
         "LAVA_MCP_INTERACTIVE_REF",
         "LAVA_MCP_INTERACTIVE_IMAGE",
@@ -221,10 +221,10 @@ def test_from_env_pins_interactive_assets_to_server_version(monkeypatch) -> None
 
 
 def test_from_env_pins_interactive_assets_to_build_commit(monkeypatch) -> None:
-    # A master build pins its jobs to its own commit, not the unchanging package version.
+    # A master build pins its jobs to its own commit, not the package version.
     import lava_mcp.config as config_mod
 
-    monkeypatch.setattr(config_mod, "server_version", lambda: "1.0a1")
+    monkeypatch.setattr(config_mod, "release_version", lambda: "1.0a1")
     for var in (
         "LAVA_MCP_INTERACTIVE_REF",
         "LAVA_MCP_INTERACTIVE_IMAGE",
@@ -259,10 +259,29 @@ def test_from_env_pins_interactive_assets_to_build_commit(monkeypatch) -> None:
     assert cfg.interactive_image.endswith("/interactive:latest")
 
 
+@pytest.mark.parametrize(
+    ("version", "release"),
+    [
+        ("0.9", "0.9"),
+        ("1.0a3", "1.0a3"),
+        ("1.0a4.dev4+g2860723", ""),
+        ("1.0a3+d20261224", ""),
+        ("0+unknown", ""),
+    ],
+)
+def test_release_version_is_empty_for_other_builds(
+    monkeypatch, version, release
+) -> None:
+    import lava_mcp.config as config_mod
+
+    monkeypatch.setattr(config_mod, "__version__", version)
+    assert config_mod.release_version() == release
+
+
 def test_from_env_unpinned_when_version_unknown(monkeypatch) -> None:
     import lava_mcp.config as config_mod
 
-    monkeypatch.setattr(config_mod, "server_version", lambda: "")
+    monkeypatch.setattr(config_mod, "release_version", lambda: "")
     for var in (
         "LAVA_MCP_INTERACTIVE_REF",
         "LAVA_MCP_INTERACTIVE_IMAGE",
