@@ -52,7 +52,15 @@ CONSOLE_SETPORT_ACK = b"LAVA-MCP-OK"
 
 
 class GatewayError(RuntimeError):
-    """Raised for interactive-session/gateway failures."""
+    """Raised for interactive-session/gateway failures.
+
+    ``login_failed`` is set when a session's container could not be logged in to, so
+    the command never reached it.
+    """
+
+    def __init__(self, message: str, *, login_failed: bool = False) -> None:
+        super().__init__(message)
+        self.login_failed = login_failed
 
 
 def parse_networks(entries: Iterable[str]) -> list[_Network]:
@@ -823,13 +831,19 @@ class Gateway:
         if session.status != "connected":
             raise GatewayError(f"session {session_id} is not connected yet")
         try:
-            async with asyncssh.connect(
+            conn = await asyncssh.connect(
                 "127.0.0.1",
                 session.reverse_port,
                 username=session.container_user,
                 client_keys=[asyncssh.import_private_key(session.private_key)],
                 known_hosts=None,
-            ) as conn:
+            )
+        except (TimeoutError, asyncssh.Error, OSError) as exc:
+            raise GatewayError(
+                f"login failed in session {session_id}: {exc}", login_failed=True
+            )
+        try:
+            async with conn:
                 result = await conn.run(command, timeout=timeout)
         except (TimeoutError, asyncssh.Error, OSError) as exc:
             raise GatewayError(f"command failed in session {session_id}: {exc}")
