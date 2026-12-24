@@ -53,3 +53,21 @@ def test_tools_see_the_callers_token_header(stateless: bool) -> None:
     assert json.loads(text) == {"user": "alice"}
     lava_calls = [c for c in responses.calls if c.request.url.startswith(LAVA)]
     assert lava_calls[-1].request.headers["Authorization"] == "Token alice-token"
+
+
+@responses.activate
+def test_a_client_without_a_token_does_not_get_the_servers() -> None:
+    responses.get(LAVA + "system/whoami/", json={"user": ""})
+    cfg = Config(
+        url="https://lava.example.com",
+        token="server-token",
+        transport="streamable-http",
+        host="0.0.0.0",
+        stateless_http=True,
+    )
+    with TestClient(build_http_app(build_server(cfg), cfg)) as client:
+        r = _rpc(client, "tools/call", {"name": "whoami", "arguments": {}}, {})
+        assert r.status_code == 200, r.text
+    lava_calls = [c for c in responses.calls if c.request.url.startswith(LAVA)]
+    assert lava_calls
+    assert all("Authorization" not in c.request.headers for c in lava_calls)

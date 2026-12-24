@@ -142,7 +142,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             if identity:
                 parser.error(str(exc))
         else:
-            _apply_identity(config, id_url, id_token)
+            # over HTTP each client brings its own token, so only take the URL
+            _apply_identity(config, id_url, id_token if stdio else None)
     if args.api_version:
         config.api_version = args.api_version
     if args.read_only:
@@ -178,6 +179,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(
             "stdio mode needs --url, $LAVA_URL or a lavacli identity "
             "(HTTP mode takes per-client X-Lava-Url/X-Lava-Token headers)"
+        )
+
+    if config.transport != "stdio" and config.token:
+        parser.error(
+            "a server-side LAVA token (--token or $LAVA_TOKEN) is not allowed "
+            "in HTTP mode: each client authenticates with its own X-Lava-Token"
         )
 
     server = build_server(config)
