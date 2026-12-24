@@ -1116,6 +1116,66 @@ def test_close_console_session_paired_with_a_board_leaves_the_job(
     assert sum(c.call_count for c in cancels) == 0
 
 
+@pytest.mark.parametrize(
+    ("dictionary", "allowed", "proxyable", "says"),
+    [
+        (
+            "commands:\n  connect: telnet ser2net 7095\n"
+            "parameters:\n  allow_test_services: true\n",
+            True,
+            True,
+            ["ready"],
+        ),
+        # LAVA runs QEMU itself, so there is no connection command at all
+        (
+            "parameters:\n  allow_test_services: true\n",
+            True,
+            False,
+            ["no command to connect"],
+        ),
+        (
+            "commands:\n  connect: conserver-client board1\n"
+            "parameters:\n  allow_test_services: true\n",
+            True,
+            False,
+            ["conserver-client board1"],
+        ),
+        (
+            "commands:\n  connect: telnet ser2net 7095\n",
+            False,
+            True,
+            ["does not set allow_test_services"],
+        ),
+        (
+            "parameters: {}\n",
+            False,
+            False,
+            ["does not set allow_test_services", "no command to connect"],
+        ),
+    ],
+)
+@responses.activate
+def test_check_serial_console_support_needs_a_proxyable_console(
+    dictionary: str, allowed: bool, proxyable: bool, says: list[str]
+) -> None:
+    server = build_server(Config(url="https://lava.example", gateway_enabled=True))
+    responses.get(
+        "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
+    )
+    responses.get(
+        "https://lava.example/api/v0.2/devices/dev-01/dictionary/", body=dictionary
+    )
+    content = asyncio.run(
+        server.call_tool("check_serial_console_support", {"hostname": "dev-01"})
+    )
+    out = json.loads(content.content[0].text)
+    assert out["allow_test_services"] is allowed
+    assert out["console_proxyable"] is proxyable
+    assert out["ok"] is (allowed and proxyable)
+    for text in says:
+        assert text in out["message"]
+
+
 @responses.activate
 def test_open_console_session_asks_for_personal_visibility(
     monkeypatch: pytest.MonkeyPatch,

@@ -42,7 +42,8 @@ field).
 
 Flow:
 
-1. `check_serial_console_support(device_type)` — confirm the device allows Test Services.
+1. `check_serial_console_support(hostname)` — confirm the device allows Test Services and
+   has a console the proxy can reach.
 2. `open_console_session()` mints a session and returns a `job_environment` block. Add it
    to your deploy-and-boot job's top-level `environment:`, include the
    `interactive/ser2net-proxy` **services** block as the first action, and set the
