@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -398,11 +399,16 @@ def test_interactive_assets_match_contract() -> None:
     connect = root / "interactive" / "lava-gateway-connect"
     assert connect.exists()
     # it exposes LAVA's environment to gateway ssh sessions: persist LAVA_* to
-    # ~/.ssh/environment and start sshd with PermitUserEnvironment so run_in_session
+    # ~/.ssh/environment and run sshd with PermitUserEnvironment so run_in_session
     # / attach_shell inherit board_id/ANDROID_SERIAL/device info etc.
     script = connect.read_text()
     assert "/root/.ssh/environment" in script
-    assert "PermitUserEnvironment=yes" in script
+    assert "PermitUserEnvironment=yes" in _load_supervisor().SSHD_ARGV
+    # the tunnel ends at the supervisor's sshd socket, never at a TCP port: on the
+    # worker's network (--network=host) port 22 is the worker's own sshd
+    assert '--sshd-socket "$SSHD_SOCK"' in script
+    assert '-R "127.0.0.1:${REVERSE_PORT}:${SSHD_SOCK}"' in script
+    assert "localhost:22" not in script
     # it hands off to the session supervisor (device-command / signal relay), which
     # ships alongside the device-command client
     assert "lava-session-supervisor" in script
@@ -851,7 +857,7 @@ def test_mode1_dialout_over_websocket() -> None:
                 "-i",
                 keyfile.name,
                 "-R",
-                f"127.0.0.1:{session.reverse_port}:localhost:22",
+                f"127.0.0.1:{session.reverse_port}:/run/lava-sshd.sock",
                 f"{session.session_id}@dummy",
             ],
             stdout=subprocess.PIPE,
@@ -1514,8 +1520,6 @@ def _load_supervisor() -> Any:
 
 
 def _supervisor_request(sup: Any, line: str) -> str:
-    import socket
-
     ours, theirs = socket.socketpair()
     with ours:
         ours.sendall(line.encode())
@@ -1557,3 +1561,33 @@ def test_supervisor_end_rejects_bad_requests(line: str) -> None:
     assert _supervisor_request(sup, line) == "err invalid end\n"
     assert not emitted
     assert not sup._end_requested.is_set()
+
+
+def test_supervisor_serves_sshd_on_a_unix_socket(tmp_path: Path) -> None:
+    """Each connection to the socket gets a process of its own on its stdin/stdout."""
+    import threading
+
+    sup = _load_supervisor()
+    sup.SSHD_ARGV = ["sh", "-c", "read line; echo $$ $line; echo noise >&2"]
+    path = tmp_path / "sshd.sock"
+    path.touch()  # a stale socket from an earlier run is replaced
+    listener = sup._listen(str(path), 0o600)
+    assert path.stat().st_mode & 0o777 == 0o600
+    threading.Thread(
+        target=sup._serve, args=(listener, sup._handle_ssh), daemon=True
+    ).start()
+
+    pids = set()
+    clients = [socket.socket(socket.AF_UNIX) for _ in range(2)]
+    for client in clients:
+        client.settimeout(10)
+        client.connect(str(path))
+    for i, client in enumerate(clients):
+        with client, client.makefile("rw") as stream:
+            stream.write(f"hello {i}\n")
+            stream.flush()
+            pid, _, line = stream.readline().strip().partition(" ")
+            assert line == f"hello {i}"
+            assert stream.read() == ""  # closed when the process exits, no stderr
+            pids.add(pid)
+    assert len(pids) == 2

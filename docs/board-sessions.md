@@ -34,7 +34,7 @@ sequenceDiagram
     Note over MCP: mint per-session ed25519 keypair,<br/>allocate reverse port, create session
     MCP->>LAVA: submit_job (interactive job,<br/>key + gateway ws url + reverse port)
     LAVA->>Board: schedule on a worker with the board,<br/>run device-attached container
-    Board->>MCP: ssh -R reverse_port:localhost:22<br/>(over wss via lava-ws-proxy, auth with session key)
+    Board->>MCP: ssh -R reverse_port:sshd socket<br/>(over wss via lava-ws-proxy, auth with session key)
     Note over MCP: validate key, accept reverse forward,<br/>mark session "connected"
     MCP-->>Agent: session connected
 

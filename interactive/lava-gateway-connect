@@ -46,13 +46,17 @@ for envfile in /lava-*/environment; do
 done > /root/.ssh/environment
 chmod 600 /root/.ssh/environment 2>/dev/null || true
 
-# Start this container's sshd (key auth for root is permitted by default).
+# What sshd needs before it can run (key auth for root is permitted by default). The
+# supervisor starts one per connection to SSHD_SOCK. The tunnel ends at that socket and
+# not at a TCP port because a device can run its containers on the worker's network
+# (docker_options --network=host): port 22 is then the worker's own sshd, and any other
+# port could be taken by another session.
 ssh-keygen -A >/dev/null
 mkdir -p /run/sshd
-/usr/sbin/sshd -o PermitUserEnvironment=yes
+SSHD_SOCK=/run/lava-sshd.sock
 
 echo "lava-mcp: dialing gateway as ${SESSION_ID}" \
-     "(reverse ${REVERSE_PORT} -> localhost:22)"
+     "(reverse ${REVERSE_PORT} -> ${SSHD_SOCK})"
 
 # Hand off to the session supervisor as the test-shell foreground (exec, so it keeps
 # our stdin/stdout — the dispatcher-watched pty). It manages the autossh reverse
@@ -62,7 +66,8 @@ echo "lava-mcp: dialing gateway as ${SESSION_ID}" \
 # status, so the LAVA test action still ends when the session does. autossh keeps
 # reconnecting (AUTOSSH_GATETIME=0) within each attempt.
 exec python3 /usr/local/bin/lava-session-supervisor \
-    --attempts "${GATEWAY_CONNECT_ATTEMPTS:-10}" --retry-delay 5 -- \
+    --attempts "${GATEWAY_CONNECT_ATTEMPTS:-10}" --retry-delay 5 \
+    --sshd-socket "$SSHD_SOCK" -- \
     autossh -M 0 -N \
         -o StrictHostKeyChecking=no \
         -o UserKnownHostsFile=/dev/null \
@@ -71,6 +76,6 @@ exec python3 /usr/local/bin/lava-session-supervisor \
         -o ConnectTimeout=15 \
         -o ExitOnForwardFailure=yes \
         -i /root/.ssh/session_key \
-        -R "127.0.0.1:${REVERSE_PORT}:localhost:22" \
+        -R "127.0.0.1:${REVERSE_PORT}:${SSHD_SOCK}" \
         "$@" \
         "${SESSION_ID}@${GATEWAY_HOST}"
