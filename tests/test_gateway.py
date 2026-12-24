@@ -579,7 +579,36 @@ def test_gateway_denies_shell_and_unix_channels() -> None:
     srv = _GatewaySSHServer(SessionManager())
     assert srv.session_requested() is False
     assert srv.unix_server_requested("/tmp/x") is False
-    assert srv.unix_connection_requested("/tmp/x", "h", 0) is False
+    assert srv.unix_connection_requested("/tmp/x") is False
+
+
+def test_unix_forward_is_refused_without_dropping_the_connection() -> None:
+    async def scenario() -> None:
+        mgr = SessionManager()
+        s = mgr.create(kind="console")
+        server = await asyncssh.create_server(
+            lambda: _GatewaySSHServer(mgr),
+            "127.0.0.1",
+            0,
+            server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
+        )
+        async with (
+            server,
+            asyncssh.connect(
+                "127.0.0.1",
+                server.get_port(),
+                username=s.session_id,
+                client_keys=[asyncssh.import_private_key(s.private_key)],
+                known_hosts=None,
+                config=None,
+            ) as conn,
+        ):
+            # a second attempt only gets this answer if the first left the link up
+            for _ in range(2):
+                with pytest.raises(asyncssh.ChannelOpenError, match="refused"):
+                    await conn.open_unix_connection("/tmp/x")
+
+    asyncio.run(scenario())
 
 
 def test_gateway_attach_human_authorises_key() -> None:

@@ -513,9 +513,7 @@ class _GatewaySSHServer(asyncssh.SSHServer):
         """Refuse UNIX socket forwarding."""
         return False
 
-    def unix_connection_requested(
-        self, dest_path: str, orig_host: str, orig_port: int
-    ) -> bool:
+    def unix_connection_requested(self, dest_path: str) -> bool:
         """Refuse UNIX socket forwarding."""
         return False
 
