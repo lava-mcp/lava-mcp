@@ -2,7 +2,7 @@
 minimum_pre_commit_version: "4.7.0"
 
 default_language_version:
-  python: python3.11
+  python: python3.13
 
 # Copies of wsproxy.PROXY_SCRIPT, kept byte-identical by a test.
 exclude: |
@@ -32,7 +32,7 @@ repos:
     rev: v3.22.0
     hooks:
     - id: pyupgrade
-      args: ["--py311-plus"]
+      args: ["--py313-plus"]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.8
