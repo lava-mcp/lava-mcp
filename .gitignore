@@ -11,3 +11,5 @@ venv/
 .coverage
 .env
 !interactive/ser2net-proxy/.env
+# Written by setuptools-scm
+lava_mcp/_version.py

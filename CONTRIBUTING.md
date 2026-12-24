@@ -49,6 +49,11 @@ apply to every contributor, whether a change is written by hand or with tools.
 - Whoever submits a change takes responsibility for it: they have read it,
   understand it and answer for it, however it was written.
 
+## Releasing
+
+Tag a commit on master and push the tag to GitHub. There is no version to bump;
+the package takes its version from the tag.
+
 ## Running it
 
 ```sh
