@@ -15,7 +15,9 @@ pip install -e .[dev]
 The LAVA **target** (`LAVA_URL`) is normally pinned to the instance a deployment
 fronts; the **token** is resolved per request. The server stores no per-user token —
 each client acts as its own LAVA user, so every general LAVA tool grants exactly what
-that user's own token grants.
+that user's own token grants. A client that sends no token is anonymous. The server
+refuses to start in HTTP mode with `LAVA_TOKEN` or `--token` set, since it would lend
+that user's access to every such client.
 
 - **Hosted (HTTP), pinned** — set `LAVA_URL` on the server to the LAVA instance it
   serves. Each connecting client then sends only its own `X-Lava-Token` header; no
@@ -66,8 +68,8 @@ lava-mcp                           # no URL or identity: tries the `default` ide
 ```
 
 An explicit `--url`/`--token` (or `LAVA_URL`/`LAVA_TOKEN`) wins over the identity, and
-an identity's token is only sent to its own instance. lava-mcp only reads the identity
-file.
+an identity's token is only sent to its own instance. In HTTP mode only the identity's
+URL is used. lava-mcp only reads the identity file.
 
 ### Claude Code
 

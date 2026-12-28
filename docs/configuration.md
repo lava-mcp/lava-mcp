@@ -9,8 +9,8 @@ See [`.env.example`](../.env.example) for a commented starting point.
 | Env var | CLI flag | Default | Meaning |
 |---|---|---|---|
 | `LAVA_URL` | `--url` | (empty) | LAVA base URL. Pins the server to one instance; empty = multi-tenant (clients send `X-Lava-Url`). stdio fallback. |
-| `LAVA_TOKEN` | `--token` | (none) | API token; stdio fallback (HTTP clients send `X-Lava-Token`). |
-| `LAVA_IDENTITY` | `--identity`, `-i` | (none) | A lavacli identity from `$XDG_CONFIG_HOME/lavacli.yaml` (default `~/.config/lavacli.yaml`) supplying the URL and token. With no URL set, stdio tries `default`. An explicit `--url`/`--token` wins, and the identity's token is only used for its own instance. |
+| `LAVA_TOKEN` | `--token` | (none) | API token, for stdio only. In HTTP mode each client sends its own `X-Lava-Token`, and the server refuses to start with this set. |
+| `LAVA_IDENTITY` | `--identity`, `-i` | (none) | A lavacli identity from `$XDG_CONFIG_HOME/lavacli.yaml` (default `~/.config/lavacli.yaml`) supplying the URL and token. With no URL set, stdio tries `default`. An explicit `--url`/`--token` wins, and the identity's token is only used for its own instance. In HTTP mode only the URL is taken. |
 | `LAVA_API_VERSION` | `--api-version` | `v0.2` | REST version. The queue, running and lab-health tools use v0.2 `devicetypes/summary/` where the instance has it, and otherwise build the same figures from job and device listings. |
 | `LAVA_MCP_READ_ONLY` | `--read-only` | `false` | Offer only the tools that read: no job writes, admin tools, board session or console tools, or artifact create/delete. |
 | `LAVA_MCP_ADMIN_TOOLS` | `--admin-tools` | `false` | Offer the admin write tools (`get_admin_file`, `set_admin_file`, `set_device_health`, `set_worker_health`). Never offered with `--read-only`. LAVA still checks the caller's own permissions. |

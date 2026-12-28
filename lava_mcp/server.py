@@ -1054,9 +1054,10 @@ def _register_artifact_routes(
     from starlette.routing import Route
 
     def _server_client() -> LavaClient | None:
-        """A client for the server's own LAVA credentials, or None if it has none."""
+        """A client for the server's own LAVA lookups, or None if no LAVA is pinned."""
         # For best-effort job-binding checks only; works when the server is pinned to
-        # a LAVA instance with a token. Multi-tenant (no server creds) skips the check.
+        # a LAVA instance. Over HTTP it is anonymous, so a job the anonymous user
+        # can't see is not checked. Multi-tenant (no LAVA_URL) skips the check.
         try:
             return client_from(config, None)
         except LavaError:
