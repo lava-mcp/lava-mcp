@@ -43,7 +43,9 @@ the DUT, so this is a **capability store**, not a dispatcher-authenticated one:
   re-checked every 64 MB during the stream so a missing/dishonest length can't fill the
   disk; on a breach the partial file is discarded;
 - an optional `bind_job_id` makes the artifact stop serving (HTTP 410) once that job
-  finishes;
+  finishes. The server checks the job anonymously, so for a job anonymous users can't
+  see (personal or private) the check is skipped and the artifact serves until it
+  expires;
 - metadata persists as a JSON sidecar beside the blob, so the store survives a restart;
   a background reaper deletes expired artifacts.
 
