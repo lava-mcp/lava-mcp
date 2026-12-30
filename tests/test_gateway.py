@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -798,20 +799,23 @@ def test_mode1_dialout_over_websocket() -> None:
 
     from lava_mcp.wsproxy import PROXY_SCRIPT
 
+    # Hold on to each port before the next is picked, so none is handed out twice:
+    # uvicorn starts last, and gets a socket which is already bound.
+    app_sock = socket.create_server(("127.0.0.1", 0))
+    app_port = app_sock.getsockname()[1]
     ssh_port = free_port()
-    app_port = free_port()
     gw = Gateway(Config(url="https://x", gateway_enabled=True, gateway_port=ssh_port))
-    session = gw.manager.create(kind="container")
     gw.ensure_started()
+    session = gw.manager.create(kind="container")
 
     async def endpoint(ws: Any) -> None:
         await gw.bridge_websocket(ws)
 
     app = Starlette(routes=[WebSocketRoute("/mcp/gateway-ssh", endpoint)])
-    server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=app_port, log_level="warning")
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    thread = threading.Thread(
+        target=server.run, kwargs={"sockets": [app_sock]}, daemon=True
     )
-    thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
 
     keyfile = tempfile.NamedTemporaryFile("w", suffix=".key", delete=False)
@@ -1514,8 +1518,6 @@ def _load_supervisor() -> Any:
 
 
 def _supervisor_request(sup: Any, line: str) -> str:
-    import socket
-
     ours, theirs = socket.socketpair()
     with ours:
         ours.sendall(line.encode())
