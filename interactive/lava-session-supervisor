@@ -25,6 +25,8 @@ inherits PID 1's stdin/stdout). It:
                                        stops the tunnel and exits 0 so the test step
                                        finishes; incomplete emits TESTRAISE with the
                                        reason first. Replies `ok`;
+  * serves this container's sshd on a unix socket (--sshd-socket), one `sshd -i` per
+    connection, which is where the reverse tunnel ends;
   * serialises every write to the pty so concurrent sessions cannot interleave a
     marker.
 
@@ -42,9 +44,13 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 
 SOCK_PATH = os.environ.get("LAVA_RELAY_SOCK", "/run/lava-relay.sock")
 AUTOSSH_LOG = os.environ.get("LAVA_SUPERVISOR_LOG", "/run/lava-autossh.log")
+# The sshd run for each connection to --sshd-socket. PermitUserEnvironment loads the LAVA
+# variables lava-gateway-connect saved to ~/.ssh/environment.
+SSHD_ARGV = ["/usr/sbin/sshd", "-i", "-o", "PermitUserEnvironment=yes"]
 # How long to wait for the dispatcher's ack. Power scripts take a few seconds; a much
 # longer wait usually means the LAVA instance lacks DEVICECMD or the command wedged.
 DEVICECMD_TIMEOUT = float(os.environ.get("LAVA_DEVICECMD_TIMEOUT", "90"))
@@ -176,14 +182,39 @@ def _handle_client(conn: socket.socket) -> None:
             pass
 
 
-def _serve(sock: socket.socket) -> None:
-    """Accept relay clients until the socket closes, one thread each."""
+def _handle_ssh(conn: socket.socket) -> None:
+    """Run an sshd for one connection, with its output kept off the test-shell pty."""
+    with conn:
+        subprocess.run(
+            SSHD_ARGV,
+            stdin=conn,
+            stdout=conn,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+
+def _listen(path: str, mode: int) -> socket.socket:
+    """Listen on a unix socket at path, replacing a stale one."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(path)
+    os.chmod(path, mode)
+    sock.listen(16)
+    return sock
+
+
+def _serve(sock: socket.socket, handler: Callable[[socket.socket], None]) -> None:
+    """Accept clients until the socket closes, one handler thread each."""
     while True:
         try:
             conn, _ = sock.accept()
         except OSError:
             return
-        threading.Thread(target=_handle_client, args=(conn,), daemon=True).start()
+        threading.Thread(target=handler, args=(conn,), daemon=True).start()
 
 
 def _auth_denied_count(path: str, offset: int) -> int:
@@ -239,6 +270,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--attempts", type=int, default=10)
     ap.add_argument("--retry-delay", type=float, default=5.0)
+    ap.add_argument("--sshd-socket", required=True)
     ap.add_argument("rest", nargs=argparse.REMAINDER)
     args = ap.parse_args()
     argv = args.rest[1:] if args.rest and args.rest[0] == "--" else args.rest
@@ -246,16 +278,11 @@ def main() -> int:
         sys.stderr.write("lava-session-supervisor: no tunnel command given\n")
         return 2
 
-    try:
-        os.unlink(SOCK_PATH)
-    except FileNotFoundError:
-        pass
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.bind(SOCK_PATH)
     # Every login in the session container must reach the relay.
-    os.chmod(SOCK_PATH, 0o666)  # nosec B103
-    sock.listen(16)
-    threading.Thread(target=_serve, args=(sock,), daemon=True).start()
+    relay = _listen(SOCK_PATH, 0o666)  # nosec B103
+    sshd = _listen(args.sshd_socket, 0o600)
+    for sock, handler in ((relay, _handle_client), (sshd, _handle_ssh)):
+        threading.Thread(target=_serve, args=(sock, handler), daemon=True).start()
     threading.Thread(target=_stdin_reader, daemon=True).start()
     emit(f"lava-mcp: session relay listening on {SOCK_PATH}\n")
 
