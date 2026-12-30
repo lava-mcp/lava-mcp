@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+from . import __version__
+
 
 def _env_bool(name: str, default: bool = False) -> bool:
     """Read an env var as a boolean (1, true, yes or on), or default if unset."""
@@ -62,25 +64,18 @@ def lavacli_entry_url_and_token(entry: dict) -> tuple[str, str | None]:
     return url, (str(token) if token else None)
 
 
-def server_version() -> str:
-    """The running lava-mcp version (its installed package version), or '' if unknown.
+def release_version() -> str:
+    """The running lava-mcp version if it is a release, or '' if it is not.
 
-    A deployment runs a versioned image whose tag equals the package version — a PEP 440
-    release or prerelease, e.g. ``1.0a1`` — which equals the git tag it was built from.
-    So this single string is the image tag, the package version, and the git ref the
-    interactive job assets pin themselves to, with no config to repeat. Empty (an
-    uninstalled dev checkout) means "don't pin": fall back to the repo default branch /
-    ``:latest``.
+    A release's version (e.g. ``1.0a1``) equals the git tag it was built from and the
+    tag of its images, so the interactive job assets can pin themselves to it with no
+    config to repeat. A development version (``1.0a2.dev3+g1234abc``) or an unknown one
+    (``0+unknown``) names neither a git ref nor an image. Empty means "don't pin": fall
+    back to the repo default branch / ``:latest``.
     """
-    try:
-        from importlib.metadata import PackageNotFoundError, version
-
-        try:
-            return version("lava-mcp")
-        except PackageNotFoundError:
-            return ""
-    except Exception:  # pragma: no cover - importlib is always present on 3.8+
+    if ".dev" in __version__ or "+" in __version__:
         return ""
+    return __version__
 
 
 def build_commit() -> str:
@@ -88,7 +83,7 @@ def build_commit() -> str:
 
     Set as ``LAVA_MCP_BUILD_COMMIT`` by the server image build on master pushes, where
     every image is also published as ``sha-<commit>``. It identifies a master build
-    exactly, which the package version (unchanged between releases) does not.
+    exactly, and by the name its images have, which the package version does not.
     """
     return os.environ.get("LAVA_MCP_BUILD_COMMIT", "").strip()
 
@@ -187,9 +182,9 @@ class Config:
     # passed as the ``revision`` of each ``from: git`` fetch (the board test definition
     # and the ser2net-proxy services compose) and injected as ``SER2NET_PROXY_TAG`` so
     # the proxy compose pulls the matching image. ``from_env`` DEFAULTS it to the running
-    # server version (see ``server_version``) — a versioned container pins itself with no
+    # server version (see ``release_version``) — a released container pins itself with no
     # config — and ``LAVA_MCP_INTERACTIVE_REF`` overrides. Empty = unpinned (repo default
-    # branch, proxy image's own default tag), e.g. an uninstalled dev checkout.
+    # branch, proxy image's own default tag), e.g. a dev checkout.
     interactive_ref: str = ""
     # Image tag of the interactive and ser2net-proxy images matching interactive_ref
     # (``sha-<commit>`` for a master build, the version for a release). Empty = use
@@ -236,7 +231,7 @@ class Config:
         # its commit (images ``sha-<commit>``), a release to its version. Each piece is
         # still individually overridable by its own env var.
         commit = build_commit()
-        ver = server_version()
+        ver = release_version()
         pin_ref, pin_tag = (commit, f"sha-{commit}") if commit else (ver, ver)
         interactive_ref = os.environ.get("LAVA_MCP_INTERACTIVE_REF")
         interactive_tag = os.environ.get("LAVA_MCP_INTERACTIVE_TAG")

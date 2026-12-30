@@ -1,0 +1,5 @@
+# The build copies the whole tree, .git included, to work out the version.
+# Only list untracked files here: a missing tracked file makes it a dirty one.
+.env
+.venv
+venv

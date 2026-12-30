@@ -1,0 +1,3 @@
+# Fill in .git_archival.txt in git archive (and so GitHub's tarballs),
+# for setuptools-scm to find the version without .git.
+.git_archival.txt  export-subst

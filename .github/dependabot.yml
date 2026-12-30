@@ -1,0 +1,50 @@
+version: 2
+updates:
+  # One PR for all actions: the workflows share most of them.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /interactive
+      - /interactive/ser2net-proxy
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: docker
+
+  # The ser2net-proxy compose files only use our own images.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: docker
+
+  # Only propose a change when a new release is outside the allowed range. The lower
+  # bounds are the oldest versions that work, not the newest available.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    versioning-strategy: increase-if-necessary
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      hooks:
+        patterns: ["*"]
+    commit-message:
+      prefix: pre-commit

@@ -44,10 +44,15 @@ apply to every contributor, whether a change is written by hand or with tools.
 
 - One change per PR. Keep commit messages and PR descriptions short: what changed
   and why. Sign off your commits (`git commit -s`).
-- CI runs the lint checks and `pytest` on Python 3.11 and 3.13, and both must pass
+- CI runs the lint checks, and `pytest` on Python 3.11, 3.13 and 3.15. All must pass
   before merge.
 - Whoever submits a change takes responsibility for it: they have read it,
   understand it and answer for it, however it was written.
+
+## Releasing
+
+Tag a commit on master and push the tag to GitHub. There is no version to bump;
+the package takes its version from the tag.
 
 ## Running it
 
