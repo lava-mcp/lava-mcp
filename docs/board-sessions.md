@@ -59,7 +59,7 @@ Tools:
   frees the board. The container ends its own job, `Complete` by default, or
   `Incomplete` with `result="incomplete"` and `reason` as the failure comment. The
   server waits up to 3 minutes for the job to finish and cancels it only if it
-  doesn't; the reply says which (`ended_by`: `session` or `cancel`) and gives the
+  doesn't, or straight away if it can't log in to the container; the reply says which (`ended_by`: `session` or `cancel`) and gives the
   job's final `job_state`, `job_health` and `failure_comment`. An Incomplete job also
   gets `job_error`, the error_type and error_msg of its `lava/job` result, where the
   reason given here ends up.

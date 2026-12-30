@@ -1039,6 +1039,66 @@ def test_close_board_session_cancels_if_the_job_does_not_end(
 
 
 @responses.activate
+def test_close_board_session_cancels_at_once_if_the_login_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The job was never asked to end, so waiting for it only holds the board.
+    server, session = _close_session_server(monkeypatch)
+    session.status = "connected"
+
+    async def fake_run(session_id: str, command: str, timeout: float = 120) -> Any:
+        raise GatewayError("Permission denied", login_failed=True)
+
+    monkeypatch.setattr(server._lava_gateway, "run", fake_run)
+    _job_state("Running", "Unknown")
+    cancels = _mock_cancel()
+    out = _call_close(server, session.session_id)
+    assert out["closed"] is True
+    assert out["ended_by"] == "cancel"
+    assert sum(c.call_count for c in cancels) == 1
+    job_calls = [
+        c.request.url for c in responses.calls if "/jobs/42/" in str(c.request.url)
+    ]
+    assert str(job_calls[0]).endswith("/cancel/")
+
+
+@pytest.mark.parametrize("accept_key", [True, False])
+def test_run_tells_a_failed_login_from_a_failed_command(accept_key: bool) -> None:
+    """Only a login failure means the command never reached the container."""
+
+    class Container(asyncssh.SSHServer):
+        def begin_auth(self, username: str) -> bool:
+            return True
+
+        def public_key_auth_supported(self) -> bool:
+            return True
+
+        def validate_public_key(self, username: str, key: asyncssh.SSHKey) -> bool:
+            return accept_key
+
+    async def hang(_process: Any) -> None:
+        await asyncio.sleep(60)
+
+    gw = Gateway(Config(url="https://x", gateway_enabled=True))
+    session = gw.manager.create(kind="container")
+    session.status = "connected"
+
+    async def scenario() -> None:
+        async with asyncssh.listen(
+            "127.0.0.1",
+            session.reverse_port,
+            server_factory=Container,
+            server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
+            process_factory=hang,
+        ):
+            await gw._run(session.session_id, "lava-session-end complete", 0.5)
+
+    with pytest.raises(GatewayError) as caught:
+        asyncio.run(scenario())
+    assert caught.value.login_failed is not accept_key
+
+
+@responses.activate
 def test_close_board_session_rejects_a_bad_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

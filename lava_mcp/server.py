@@ -2115,9 +2115,10 @@ def build_server(config: Config) -> MCPServer:
                     return False
                 try:
                     out = await gateway.run(session_id, command, timeout=60)
-                except GatewayError:
-                    # the tunnel can drop as the job ends, before the reply arrives
-                    return True
+                except GatewayError as exc:
+                    # the tunnel can drop as the job ends, before the reply arrives;
+                    # after a failed login nothing was asked, so don't wait for it
+                    return not exc.login_failed
                 return out.get("exit_status") in (0, None)
 
             # if ending the job fails the session must stay so the close can be
