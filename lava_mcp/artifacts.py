@@ -125,6 +125,7 @@ class ArtifactStore:
         ttl_max: float,
         max_bytes: int,
         min_free_fraction: float,
+        user_quota_bytes: int = 0,
     ) -> None:
         # A stable default (not a fresh mkdtemp) so the store survives a restart and
         # does not orphan a new temp dir each boot; override with LAVA_MCP_ARTIFACT_DIR.
@@ -137,6 +138,7 @@ class ArtifactStore:
         self.ttl_max = ttl_max
         self.max_bytes = max_bytes
         self.min_free_fraction = min_free_fraction
+        self.user_quota_bytes = user_quota_bytes  # 0 -> no per-user quota
         self._lock = threading.Lock()
         self._artifacts: dict[str, Artifact] = {}
         # (owner, lava_token_name) awaiting deletion — the background reaper cannot act
@@ -217,6 +219,38 @@ class ArtifactStore:
         floor = int(self.min_free_fraction * usage.total)
         return max(usage.free - floor, 0)
 
+    def used_bytes(self, owner: str) -> int:
+        """Bytes one owner's live artifacts hold or have reserved."""
+        return sum(
+            a.size_declared if a.size_actual is None else a.size_actual
+            for a in self._artifacts.values()
+            if a.owner == owner and not a.expired
+        )
+
+    def check_quota(self, owner: str, size_bytes: int) -> None:
+        """Raise ``ArtifactError`` if ``size_bytes`` more would put ``owner`` over
+        the per-user quota."""
+        if not self.user_quota_bytes:
+            return
+        used = self.used_bytes(owner)
+        if used + size_bytes > self.user_quota_bytes:
+            raise ArtifactError(
+                f"over quota: {owner} already holds {used} bytes of the "
+                f"{self.user_quota_bytes}-byte per-user quota; delete artifacts you "
+                "no longer need",
+                reason="over_quota",
+                details={
+                    "needed_bytes": size_bytes,
+                    "used_bytes": used,
+                    "quota_bytes": self.user_quota_bytes,
+                    "acceptable_bytes_now": max(self.user_quota_bytes - used, 0),
+                },
+            )
+
+    def _clamp_ttl(self, ttl_seconds: float | None) -> float:
+        ttl = self.ttl_default if ttl_seconds is None else ttl_seconds
+        return max(1.0, min(ttl, self.ttl_max))
+
     def check_admission(self, size_bytes: int) -> None:
         """Raise ``ArtifactError`` if an upload of ``size_bytes`` is not allowed.
 
@@ -267,6 +301,7 @@ class ArtifactStore:
         self.reap()
         try:
             self.check_admission(size_bytes)
+            self.check_quota(owner, size_bytes)
         except ArtifactError as exc:
             usage = shutil.disk_usage(self.root)
             logger.warning(
@@ -281,8 +316,7 @@ class ArtifactStore:
                 usage.total,
             )
             raise
-        ttl = self.ttl_default if ttl_seconds is None else ttl_seconds
-        ttl = max(1.0, min(ttl, self.ttl_max))
+        ttl = self._clamp_ttl(ttl_seconds)
         artifact_id = secrets.token_urlsafe(16)
         token = secrets.token_urlsafe(32)
         now = time.time()
@@ -368,6 +402,12 @@ class ArtifactStore:
         part = self._part_path(art.artifact_id)
         written = 0
         checkpoint = 0
+        # the declared size was checked against the quota; this keeps an upload
+        # bigger than declared from slipping past it.
+        quota_left = None
+        if self.user_quota_bytes:
+            others = self.used_bytes(art.owner) - art.size_declared
+            quota_left = self.user_quota_bytes - others
         try:
             with open(part, "wb") as fh:
                 async for chunk in chunks:
@@ -381,6 +421,15 @@ class ArtifactStore:
                             details={
                                 "received_bytes": written,
                                 "max_artifact_bytes": self.max_bytes,
+                            },
+                        )
+                    if quota_left is not None and written > quota_left:
+                        raise ArtifactError(
+                            "upload exceeds the per-user quota",
+                            reason="over_quota",
+                            details={
+                                "received_bytes": written,
+                                "quota_bytes": self.user_quota_bytes,
                             },
                         )
                     # re-check free space periodically for streams with no/dishonest
@@ -459,6 +508,23 @@ class ArtifactStore:
             if art.lava_token_name:
                 self._pending_token_deletions.add((art.owner, art.lava_token_name))
                 self._save_pending()
+        return art
+
+    def extend(
+        self, artifact_id: str, owner: str, ttl_seconds: float | None = None
+    ) -> Artifact | None:
+        """Push an artifact's expiry to ``ttl_seconds`` (capped at the max) from now,
+        keeping its id, URL and token. Returns None if absent or someone else's."""
+        art = self.get(artifact_id)
+        if art is None or art.owner != owner:
+            return None
+        ttl = self._clamp_ttl(ttl_seconds)
+        with self._lock:
+            art.expires = max(art.expires, time.time() + ttl)
+            self._persist(art)
+        logger.info(
+            "artifact: extended id=%s owner=%s ttl_s=%d", artifact_id, owner, int(ttl)
+        )
         return art
 
     def list_for(self, owner: str) -> list[Artifact]:

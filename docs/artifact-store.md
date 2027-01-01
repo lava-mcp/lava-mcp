@@ -21,7 +21,13 @@ the tool only mints an **upload ticket**, and you push the file with an HTTP `PU
   per-artifact cap and disk floor before you start pushing a multi-GB file.
 - Upload with the `put_command` (an HTTP `PUT` carrying the bearer token).
 - `list_artifacts()` shows your artifacts (id, filename, size, state, expiry).
+- `extend_artifact(artifact_id, ttl_seconds?)` keeps it longer under the same id, URL
+  and token, so jobs and caches already pointing at it keep working.
 - `delete_artifact(artifact_id)` removes it early and revokes its LAVA token.
+
+A file many jobs fetch is best uploaded once with a long `ttl_seconds` (up to a week by
+default) and extended as needed: every re-upload gets a new URL, which a lab's caching
+proxy has to fetch again from scratch.
 
 Each download is logged when it ends, at INFO: artifact id, status, bytes sent,
 seconds, MB/s, client address (the proxy's `X-Real-Ip` if set), whether it was a Range
@@ -36,12 +42,15 @@ the DUT, so this is a **capability store**, not a dispatcher-authenticated one:
 
 - an unguessable `artifact_id` in the URL path + a bearer token (compared in constant
   time against a stored SHA-256 hash) guard every artifact;
-- retention is TTL-bounded (default and max ~6h) so a leaked token dies quickly;
+- retention is TTL-bounded (default 6h, max 7 days) so a leaked token dies with its
+  artifact; ask for a short TTL when the token will be handed out inline;
 - uploads are refused when they would exceed the per-artifact cap (default 6 GB) or push
   the disk below the free-space floor (default 10% free) — checked up front against the
   declared `size_bytes`, again against `Content-Length` at the start of the `PUT`, and
   re-checked every 64 MB during the stream so a missing/dishonest length can't fill the
   disk; on a breach the partial file is discarded;
+- each user's live artifacts (stored or reserved) count against a per-user quota
+  (default 64 GiB), so long-lived artifacts from one user cannot fill the disk;
 - an optional `bind_job_id` makes the artifact stop serving (HTTP 410) once that job
   finishes. The server checks the job anonymously, so for a job anonymous users can't
   see (personal or private) the check is skipped and the artifact serves until it
@@ -98,7 +107,7 @@ so LAVA fetches it (substituting the token) and mounts it at `/lava-downloads`. 
 container itself cannot substitute a token.
 
 The inline-token cases (2 and 3, and the `fetch_command`) expose the token to that
-context by necessity — rely on the short TTL.
+context by necessity — keep the TTL short for those, and delete the artifact when done.
 
 ## Reusing a token you already hold
 
@@ -109,7 +118,7 @@ value never enters the job.
 
 ## Tools
 
-`create_artifact_upload`, `list_artifacts`, `delete_artifact` — offered only when the
-store is enabled; `create_artifact_upload` and `delete_artifact` are also hidden with
+`create_artifact_upload`, `list_artifacts`, `extend_artifact`, `delete_artifact` —
+offered only when the store is enabled; all but `list_artifacts` are also hidden with
 `--read-only`. `list_remote_artifact_tokens` is always available (it only needs your
 LAVA token).

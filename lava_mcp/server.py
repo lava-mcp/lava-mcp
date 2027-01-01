@@ -1186,6 +1186,7 @@ _TOOL_INFO: dict[str, tuple[str, str]] = {
     "attach_console": ("Attach to the serial console", "write"),
     "close_console_session": ("Close a serial console session", "destructive"),
     "create_artifact_upload": ("Create an artifact upload slot", "write"),
+    "extend_artifact": ("Keep an artifact longer", "write"),
     "delete_artifact": ("Delete an artifact", "destructive"),
     "list_artifacts": ("List my artifacts", "read"),
     "get_admin_file": ("Read an admin file", "read"),
@@ -1393,6 +1394,7 @@ def build_server(config: Config) -> MCPServer:
                 ttl_max=config.artifact_ttl_max,
                 max_bytes=config.artifact_max_bytes,
                 min_free_fraction=config.artifact_min_free_fraction,
+                user_quota_bytes=config.artifact_user_quota_bytes,
             )
             _register_artifact_routes(mcp, config, artifacts)
             mcp._lava_artifacts = artifacts  # type: ignore[attr-defined]
@@ -2730,8 +2732,11 @@ def build_server(config: Config) -> MCPServer:
                 `acceptable_bytes_now` — the largest upload that would fit right now, so
                 you can resize or wait for space to free up.
 
-                The artifact is fetchable at `get_url` for up to a few hours (`ttl_max`),
-                guarded by a temporary bearer token returned as `token`. That same token
+                The artifact is fetchable at `get_url` until it expires: `ttl_seconds`
+                (default a few hours, up to `ttl_max`, a week by default) — ask for a
+                long lifetime when many jobs will fetch the same file, since a stable
+                URL lets a lab cache serve it after the first download, and call
+                extend_artifact to keep it longer without re-uploading. It is guarded by a temporary bearer token returned as `token`. That same token
                 is ALSO registered with LAVA as a per-user *remote artifact token* named
                 `lava-mcp-artifact-<id>`: when a deploy/test action's header value is a
                 token NAME you own, LAVA swaps in the secret at download time, so the
@@ -2754,10 +2759,12 @@ def build_server(config: Config) -> MCPServer:
                 - inside a device-connected container (board session): run the same
                   `fetch_command` in the container.
                 The inline-token cases expose the token to that context by necessity, so
-                rely on the short TTL.
+                keep the TTL short there, and delete the artifact when you are done.
 
                 Optionally pass `bind_job_id`: once that job finishes the artifact stops
                 serving. Delete early with delete_artifact; it auto-expires regardless.
+                Each user's live artifacts count against a storage quota; an upload
+                that would exceed it is refused with reason `over_quota`.
                 """
                 user = require_user(config.http_allow_users)
                 c = client()
@@ -2857,6 +2864,27 @@ def build_server(config: Config) -> MCPServer:
                     ),
                     "lava_token_registered": lava_token_registered,
                 }
+
+            @tool()
+            def extend_artifact(
+                artifact_id: str, ttl_seconds: int | None = None
+            ) -> Any:
+                """Keep one of your artifacts longer, without re-uploading it.
+
+                Pushes its expiry to `ttl_seconds` from now (default as for
+                create_artifact_upload, capped at `ttl_max`); an expiry already later
+                than that is kept. The id, URL, token and LAVA token name are unchanged,
+                so jobs and caches that already reference it keep working.
+                """
+                user = require_user(config.http_allow_users)
+                _flush_pending_tokens(client(), user)
+                art = artifacts.extend(artifact_id, user, ttl_seconds)
+                if art is None:
+                    return {
+                        "extended": False,
+                        "reason": "unknown artifact or not yours",
+                    }
+                return {"extended": True, **art.public_view()}
 
             @tool()
             def delete_artifact(artifact_id: str) -> Any:
