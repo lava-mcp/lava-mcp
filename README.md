@@ -71,10 +71,10 @@ Read/observe: `whoami`, `version`, `list_devices`, `get_device`,
 `list_remote_artifact_tokens`.
 
 Write: `submit_job`, `cancel_job`, `resubmit_job`. These, and the session close and
-`delete_artifact` tools, are on by default; admin tools are not.
+`extend_artifact`/`delete_artifact` tools, are on by default; admin tools are not.
 
 `--read-only` leaves only the tools that read: it drops the write and admin tools, every
-board session and console tool, and `create_artifact_upload`/`delete_artifact`. Every
+board session and console tool, and `create_artifact_upload`/`extend_artifact`/`delete_artifact`. Every
 tool carries MCP annotations saying whether it reads, writes or destroys, so a client
 can also ask before running the ones that change things.
 
@@ -91,7 +91,7 @@ Serial console (hosted gateway mode): `check_serial_console_support`,
 `open_console_session`, `check_console_ready`, `attach_console`, `close_console_session`.
 
 Artifact store (hosted mode, when enabled): `create_artifact_upload`, `list_artifacts`,
-`delete_artifact`.
+`extend_artifact`, `delete_artifact`.
 
 LAVA docs & source: `read_lava_docs`, from a local mirror when `LAVA_SOURCE_REPO` is
 set, otherwise fetched from upstream LAVA's GitLab project at the instance's version.

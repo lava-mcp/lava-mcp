@@ -76,9 +76,10 @@ See [artifact-store.md](artifact-store.md).
 | `LAVA_MCP_ARTIFACT_DIR` | (temp subdir) | On-disk store location (stable default survives restart). |
 | `LAVA_MCP_ARTIFACT_BASE_URL` | (from gateway WS URL) | External base URL for `get_url` (derived unless set). |
 | `LAVA_MCP_ARTIFACT_TTL_DEFAULT` | `21600` (6h) | Default artifact TTL (seconds). |
-| `LAVA_MCP_ARTIFACT_TTL_MAX` | `21600` (6h) | Maximum artifact TTL. |
+| `LAVA_MCP_ARTIFACT_TTL_MAX` | `604800` (7 days) | Maximum artifact TTL, also the cap for `extend_artifact`. |
 | `LAVA_MCP_ARTIFACT_MAX_BYTES` | `6442450944` (6 GB) | Per-artifact size cap. |
 | `LAVA_MCP_ARTIFACT_MIN_FREE_FRACTION` | `0.10` | Reject uploads that would cross this free-disk line. |
+| `LAVA_MCP_ARTIFACT_USER_QUOTA_BYTES` | `68719476736` (64 GiB) | Total size one user's live artifacts may hold; `0` disables. |
 
 ## LAVA docs & source mirror
 

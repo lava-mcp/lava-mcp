@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 import responses
@@ -703,3 +704,35 @@ def test_token_registration_failure_does_not_log_lava_reply(tmp_path, caplog) ->
         )
     assert "token registration failed (HTTP 400)" in caplog.text
     assert "fake-reply-text" not in caplog.text
+
+
+@responses.activate
+def test_extend_artifact_tool_keeps_the_url(tmp_path) -> None:
+    responses.get(
+        "https://lava.example/api/v0.2/system/whoami/", json={"user": "alice"}
+    )
+    responses.post("https://lava.example/api/v0.2/remote-artifact-tokens/", json={})
+    server = build_server(
+        Config(
+            url="https://lava.example",
+            token="t",
+            artifacts_enabled=True,
+            artifact_dir=str(tmp_path),
+            artifact_base_url="https://mcp.example/mcp/artifacts",
+        )
+    )
+
+    def call(name, args):
+        return json.loads(asyncio.run(server.call_tool(name, args)).content[0].text)
+
+    made = call(
+        "create_artifact_upload",
+        {"filename": "a.bin", "size_bytes": 10, "ttl_seconds": 60},
+    )
+    got = call(
+        "extend_artifact",
+        {"artifact_id": made["artifact_id"], "ttl_seconds": 7 * 24 * 3600},
+    )
+    assert got["extended"] and got["artifact_id"] == made["artifact_id"]
+    assert got["expires"] - made["expires"] > 6 * 24 * 3600
+    assert not call("extend_artifact", {"artifact_id": "nope"})["extended"]

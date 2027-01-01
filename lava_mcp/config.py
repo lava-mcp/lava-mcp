@@ -204,9 +204,10 @@ class Config:
     artifact_dir: str = ""  # empty -> a temp subdir chosen at runtime
     artifact_base_url: str = ""  # empty -> derived from gateway_ws_url
     artifact_ttl_default: float = 6 * 3600.0
-    artifact_ttl_max: float = 6 * 3600.0
+    artifact_ttl_max: float = 7 * 24 * 3600.0
     artifact_max_bytes: int = 6 * 1024**3  # per-artifact cap
     artifact_min_free_fraction: float = 0.10  # reject uploads that cross this free line
+    artifact_user_quota_bytes: int = 64 * 1024**3  # per-user total; 0 -> no quota
     # size-bounded, text-only bug-report inbox: agents file short reports about
     # lava-mcp/LAVA behaviour for an operator to review periodically. Strictly capped
     # (per-report bytes, whole-inbox bytes, max count) so it never eats disk. See
@@ -303,13 +304,16 @@ class Config:
                 os.environ.get("LAVA_MCP_ARTIFACT_TTL_DEFAULT", str(6 * 3600))
             ),
             artifact_ttl_max=float(
-                os.environ.get("LAVA_MCP_ARTIFACT_TTL_MAX", str(6 * 3600))
+                os.environ.get("LAVA_MCP_ARTIFACT_TTL_MAX", str(7 * 24 * 3600))
             ),
             artifact_max_bytes=int(
                 os.environ.get("LAVA_MCP_ARTIFACT_MAX_BYTES", str(6 * 1024**3))
             ),
             artifact_min_free_fraction=float(
                 os.environ.get("LAVA_MCP_ARTIFACT_MIN_FREE_FRACTION", "0.10")
+            ),
+            artifact_user_quota_bytes=int(
+                os.environ.get("LAVA_MCP_ARTIFACT_USER_QUOTA_BYTES", str(64 * 1024**3))
             ),
             bug_reports_enabled=_env_bool("LAVA_MCP_BUG_REPORTS_ENABLED", True),
             bug_report_dir=os.environ.get("LAVA_MCP_BUG_REPORT_DIR", ""),

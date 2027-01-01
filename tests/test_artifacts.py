@@ -122,6 +122,62 @@ def test_ttl_is_capped_at_max(tmp_path) -> None:
     assert art.expires - art.created == pytest.approx(100.0, abs=1.0)
 
 
+def test_quota_counts_each_users_live_artifacts(tmp_path) -> None:
+    store = make_store(tmp_path, user_quota_bytes=10)
+    store.create("a.bin", 6, "alice")
+    with pytest.raises(ArtifactError) as exc:
+        store.create("b.bin", 5, "alice")
+    assert exc.value.reason == "over_quota"
+    assert exc.value.details["used_bytes"] == 6
+    assert exc.value.details["acceptable_bytes_now"] == 4
+    # another user has their own allowance, and deleting frees it
+    store.create("c.bin", 10, "bob")
+    (art,) = store.list_for("alice")
+    store.delete(art.artifact_id, owner="alice")
+    store.create("b.bin", 10, "alice")
+
+
+def test_upload_larger_than_declared_cannot_pass_the_quota(tmp_path) -> None:
+    store = make_store(tmp_path, user_quota_bytes=10)
+    store.create("a.bin", 4, "alice")
+    art, _ = store.create("b.bin", 1, "alice")
+    with pytest.raises(ArtifactError) as exc:
+        asyncio.run(_drain(store, art, [b"x" * 7]))
+    assert exc.value.reason == "over_quota"
+    assert art.state == "await_upload"
+    art2, _ = store.create("c.bin", 1, "alice")
+    assert asyncio.run(_drain(store, art2, [b"x" * 5])).size_actual == 5
+
+
+def test_zero_quota_means_no_quota(tmp_path) -> None:
+    store = make_store(tmp_path, user_quota_bytes=0)
+    store.create("a.bin", 6, "alice")
+    store.create("b.bin", 6, "alice")
+
+
+def test_extend_keeps_id_and_pushes_expiry(tmp_path) -> None:
+    store = make_store(tmp_path, ttl_max=1000.0)
+    art, token = store.create("f.bin", 1, "alice", ttl_seconds=10)
+    assert store.extend(art.artifact_id, "bob", 500) is None
+    got = store.extend(art.artifact_id, "alice", 99999)
+    assert got is art
+    assert art.expires - time.time() == pytest.approx(1000.0, abs=1.0)
+    assert store.verify_token(art, token)
+    # a shorter extension never shortens it
+    store.extend(art.artifact_id, "alice", 10)
+    assert art.expires - time.time() == pytest.approx(1000.0, abs=1.0)
+    # the new expiry survives a restart
+    again = make_store(tmp_path, ttl_max=1000.0).get(art.artifact_id)
+    assert again is not None and again.expires == pytest.approx(art.expires)
+
+
+def test_extend_refuses_an_expired_artifact(tmp_path) -> None:
+    store = make_store(tmp_path)
+    art, _ = store.create("f.bin", 1, "alice")
+    art.expires = time.time() - 1
+    assert store.extend(art.artifact_id, "alice") is None
+
+
 def test_delete_is_owner_scoped_and_queues_token(tmp_path) -> None:
     store = make_store(tmp_path)
     art, _ = store.create("f.bin", 1, "alice")
